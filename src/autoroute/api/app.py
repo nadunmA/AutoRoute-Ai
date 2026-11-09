@@ -1,0 +1,182 @@
+import time
+import re
+from fastapi import FastAPI, HTTPException
+from autoroute.core.config import settings
+from autoroute.api.schemas import (
+    ChatCompletionRequest,
+    ChatCompletionResponse,
+    ChatChoice,
+    ChatMessage,
+    UsageInfo,
+    RoutingMetadata,
+    HealthResponse,
+)
+from autoroute.providers.ollama_client import OllamaClient
+from autoroute.providers.openai_client import OpenAIClient
+from autoroute.router.heuristics import route_heuristic
+from autoroute.validation.ast_checker import validate_python_ast
+
+app = FastAPI(
+    title="AutoRoute AI Gateway",
+    description="Adaptive Hybrid Local/Cloud LLM Gateway with Validation-Gated Escalation",
+    version="0.1.0",
+)
+
+ollama_client = OllamaClient()
+openai_client = OpenAIClient()
+
+
+def extract_python_code(content: str) -> str:
+    """Extracts python code blocks from markdown if present, otherwise returns raw text."""
+    pattern = r"```(?:python)?\s*\n(.*?)```"
+    matches = re.findall(pattern, content, re.DOTALL)
+    if matches:
+        return "\n\n".join(matches)
+    return content
+
+
+@app.get("/health", response_model=HealthResponse)
+async def health_check():
+    """Health check endpoint providing runtime configuration status."""
+    return HealthResponse(
+        status="healthy",
+        version="0.1.0",
+        routing_strategy=settings.ROUTING_STRATEGY,
+        local_model=settings.LOCAL_MODEL,
+        cloud_model=settings.CLOUD_MODEL,
+        docker_sandbox_enabled=settings.USE_DOCKER_SANDBOX,
+        timestamp=time.time(),
+    )
+
+
+@app.post("/v1/chat/completions", response_model=ChatCompletionResponse)
+async def chat_completions(request: ChatCompletionRequest):
+    """
+    OpenAI-compatible chat completions proxy endpoint with adaptive routing
+    and validation-gated escalation.
+    """
+    start_total = time.perf_counter()
+
+    # Extract user prompt from messages
+    user_prompt = ""
+    for msg in reversed(request.messages):
+        if msg.role == "user":
+            user_prompt = msg.content
+            break
+
+    messages_payload = [{"role": m.role, "content": m.content} for m in request.messages]
+
+    # Step 1: Determine initial target route
+    strategy = settings.ROUTING_STRATEGY
+    target_route = "local"
+
+    if strategy == "always_cloud":
+        target_route = "cloud"
+    elif strategy == "always_local":
+        target_route = "local"
+    elif strategy == "heuristic":
+        target_route, _ = route_heuristic(user_prompt)
+    else:
+        # Default to local exploration
+        target_route = "local"
+
+    escalated = False
+    validation_passed = None
+    local_latency_ms = None
+    validation_latency_ms = None
+    final_content = ""
+    final_model = ""
+    prompt_tokens = 0
+    completion_tokens = 0
+
+    # Step 2: Route execution
+    if target_route == "local":
+        try:
+            # Send to Local SLM (Ollama)
+            local_res = await ollama_client.chat(
+                messages=messages_payload,
+                temperature=request.temperature or 0.2,
+            )
+            local_latency_ms = local_res["latency_ms"]
+            raw_content = local_res["content"]
+            final_model = local_res["model"]
+            prompt_tokens = local_res["prompt_tokens"]
+            completion_tokens = local_res["completion_tokens"]
+
+            # Step 3: Validation-Gated Escalation
+            val_start = time.perf_counter()
+            extracted_code = extract_python_code(raw_content)
+            ast_result = validate_python_ast(extracted_code)
+            validation_latency_ms = (time.perf_counter() - val_start) * 1000.0
+            validation_passed = ast_result.is_valid_syntax
+
+            if validation_passed:
+                final_content = raw_content
+            else:
+                # Local validation failed -> Escalate to Cloud
+                escalated = True
+                cloud_res = await openai_client.chat(
+                    messages=messages_payload,
+                    temperature=request.temperature or 0.2,
+                )
+                final_content = cloud_res["content"]
+                final_model = f"{cloud_res['model']} (escalated)"
+                prompt_tokens += cloud_res["prompt_tokens"]
+                completion_tokens += cloud_res["completion_tokens"]
+
+        except Exception as e:
+            # Fallback directly to cloud if local model encounters an operational error
+            escalated = True
+            try:
+                cloud_res = await openai_client.chat(
+                    messages=messages_payload,
+                    temperature=request.temperature or 0.2,
+                )
+                final_content = cloud_res["content"]
+                final_model = f"{cloud_res['model']} (escalated-fallback)"
+                prompt_tokens = cloud_res["prompt_tokens"]
+                completion_tokens = cloud_res["completion_tokens"]
+            except Exception as cloud_err:
+                raise HTTPException(
+                    status_code=500,
+                    detail=f"Both local SLM and cloud escalation failed: {str(e)} | {str(cloud_err)}",
+                )
+    else:
+        # Direct Cloud Route
+        cloud_res = await openai_client.chat(
+            messages=messages_payload,
+            temperature=request.temperature or 0.2,
+        )
+        final_content = cloud_res["content"]
+        final_model = cloud_res["model"]
+        prompt_tokens = cloud_res["prompt_tokens"]
+        completion_tokens = cloud_res["completion_tokens"]
+
+    total_latency_ms = (time.perf_counter() - start_total) * 1000.0
+
+    telemetry = RoutingMetadata(
+        route_chosen=target_route,
+        routing_strategy=strategy,
+        escalated=escalated,
+        validation_passed=validation_passed,
+        local_latency_ms=local_latency_ms,
+        validation_latency_ms=validation_latency_ms,
+        total_latency_ms=total_latency_ms,
+    )
+
+    return ChatCompletionResponse(
+        model=final_model,
+        choices=[
+            ChatChoice(
+                index=0,
+                message=ChatMessage(role="assistant", content=final_content),
+                finish_reason="stop",
+            )
+        ],
+        usage=UsageInfo(
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            total_tokens=prompt_tokens + completion_tokens,
+        ),
+        autoroute_metadata=telemetry,
+    )
