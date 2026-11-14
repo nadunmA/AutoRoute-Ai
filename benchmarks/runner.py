@@ -90,7 +90,7 @@ async def main():
     print("=" * 60)
 
     # Load HumanEval 1st Question
-    dataset = load_humaneval_dataset(limit=1)
+    dataset = load_humaneval_dataset(limit=5)
     print(f"Loaded {len(dataset)} problem(s). Starting execution...")
 
     results = []
