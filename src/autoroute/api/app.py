@@ -1,7 +1,8 @@
 import time
 import re
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, BackgroundTasks
 from autoroute.core.config import settings
+from autoroute.core.logger import DecisionLog, log_decision_sync, calculate_cost_savings 
 from autoroute.api.schemas import (
     ChatCompletionRequest,
     ChatCompletionResponse,
@@ -15,6 +16,7 @@ from autoroute.providers.ollama_client import OllamaClient
 from autoroute.providers.openai_client import OpenAIClient
 from autoroute.router.heuristics import route_heuristic
 from autoroute.validation.ast_checker import validate_python_ast
+
 
 app = FastAPI(
     title="AutoRoute AI Gateway",
@@ -50,7 +52,11 @@ async def health_check():
 
 
 @app.post("/v1/chat/completions", response_model=ChatCompletionResponse)
-async def chat_completions(request: ChatCompletionRequest):
+async def chat_completions(
+    
+    request: ChatCompletionRequest, 
+    background_tasks: BackgroundTasks,):
+
     """
     OpenAI-compatible chat completions proxy endpoint with adaptive routing
     and validation-gated escalation.
@@ -163,6 +169,25 @@ async def chat_completions(request: ChatCompletionRequest):
         validation_latency_ms=validation_latency_ms,
         total_latency_ms=total_latency_ms,
     )
+
+    # Record structured decision log in the background (Non-blocking)
+    cost_saved = calculate_cost_savings(target_route if not escalated else "cloud", prompt_tokens, completion_tokens)
+    log_entry = DecisionLog(
+        request_id=f"req-{int(time.time()*1000)}",
+        prompt_preview=user_prompt[:80].replace("\n", " "),
+        prompt_length=len(user_prompt),
+        route_chosen=target_route,
+        routing_strategy=strategy,
+        validation_passed=validation_passed,
+        escalated=escalated,
+        local_latency_ms=local_latency_ms,
+        validation_latency_ms=validation_latency_ms,
+        total_latency_ms=total_latency_ms,
+        prompt_tokens=prompt_tokens,
+        completion_tokens=completion_tokens,
+        cost_saved_usd=cost_saved,
+    )
+    background_tasks.add_task(log_decision_sync, log_entry)
 
     return ChatCompletionResponse(
         model=final_model,
