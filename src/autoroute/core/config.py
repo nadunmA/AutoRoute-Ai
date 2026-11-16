@@ -21,8 +21,8 @@ class Settings(BaseSettings):
     CLOUD_TIMEOUT_SECONDS: float = 30.0
 
     # Routing Strategy
-    ROUTING_STRATEGY: Literal["always_cloud", "always_local", "random", "heuristic", "adaptive"] = "heuristic"
-    ROUTER_PROBABILITY_THRESHOLD: float = 0.65
+    ROUTING_STRATEGY: Literal["always_cloud", "always_local", "random", "heuristic", "adaptive"] = "adaptive"
+    ROUTER_PROBABILITY_THRESHOLD: float = 0.50
 
     # Code Validation & Sandboxing
     SANDBOX_TIMEOUT_SECONDS: float = 3.0
