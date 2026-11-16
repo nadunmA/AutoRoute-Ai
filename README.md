@@ -82,6 +82,11 @@ Evaluated across the complete 164-problem OpenAI HumanEval dataset running local
 | **Heuristic Baseline (Approach D)** |   163 / 164 (99.4%)    |     1 / 164 (0.6%)      |   112 / 164 (68.3%)   |     52 failed local runs      |
 | **ML Adaptive Router (Approach E)** | **112 / 164 (68.3%)**  |  **52 / 164 (31.7%)**   | **95 / 112 (84.8%)**  | **Only 17 failed local runs** |
 
+<p align="center">
+  <img src="assets/accuracy_comparison.png" width="49%" alt="Local Pass@1 Accuracy Comparison" />
+  <img src="assets/routing_distribution.png" width="49%" alt="HumanEval Routing Distribution" />
+</p>
+
 ### Key Empirical Findings
 
 - **+16.5% Jump in Local Execution Reliability:** Filtering out high-risk algorithmic prompts raised local Pass@1 accuracy from **68.3% to 84.8%**.
