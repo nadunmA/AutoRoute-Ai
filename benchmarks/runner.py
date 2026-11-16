@@ -18,7 +18,7 @@ from autoroute.validation.sandbox import execute_in_sandbox
 from benchmarks.loader import load_humaneval_dataset
 
 GATEWAY_URL = "http://localhost:8000/v1/chat/completions"
-OUTPUT_FILE = ROOT_DIR / "data" / "humaneval_baseline.jsonl"
+OUTPUT_FILE = ROOT_DIR / "data" / "humaneval_ml_router.jsonl"
 
 
 def extract_python_code(content: str) -> str:
@@ -114,10 +114,17 @@ async def main():
     print("📊 BENCHMARK SUMMARY")
     print("=" * 60)
     passed_count = sum(1 for r in results if r["passed"])
-    local_count = sum(1 for r in results if r["route_chosen"] == "local")
-    print(f"Total: {len(results)} | Passed: {passed_count} | Pass@1: {(passed_count/len(results))*100:.1f}%")
-    print(f"Local Route: {local_count}/{len(results)} ({(local_count/len(results))*100:.1f}%)")
-    print(f"Saved dataset to: {OUTPUT_FILE}\n")
+    local_results = [r for r in results if r["route_chosen"] == "local"]
+    local_passed = sum(1 for r in local_results if r["passed"])
+    cloud_count = len(results) - len(local_results)
+
+    print(f"Total Tasks        : {len(results)}")
+    print(f"Local Routed       : {len(local_results)}/{len(results)} ({(len(local_results)/len(results))*100:.1f}%)")
+    print(f"Cloud Escalated    : {cloud_count}/{len(results)} ({(cloud_count/len(results))*100:.1f}%)")
+    if local_results:
+        print(f"Local Pass@1 Rate  : {local_passed}/{len(local_results)} ({(local_passed/len(local_results))*100:.1f}%) [Baseline was 68.3%]")
+    print(f"Overall Passed     : {passed_count}/{len(results)} ({(passed_count/len(results))*100:.1f}%)")
+    print(f"Saved dataset to   : {OUTPUT_FILE}\n")
 
 
 if __name__ == "__main__":
