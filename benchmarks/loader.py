@@ -10,7 +10,9 @@ def load_humaneval_dataset(limit: Optional[int] = None) -> List[Dict]:
     """
     try:
         from datasets import load_dataset
-        ds = load_dataset("openai_humaneval", split="test")
+        
+        ds = load_dataset("openai/openai_humaneval", split="test")
+        
         records = []
         for row in ds:
             records.append({

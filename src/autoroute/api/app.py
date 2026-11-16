@@ -15,6 +15,7 @@ from autoroute.api.schemas import (
 from autoroute.providers.ollama_client import OllamaClient
 from autoroute.providers.openai_client import OpenAIClient
 from autoroute.router.heuristics import route_heuristic
+from autoroute.router.ml_router import route_adaptive
 from autoroute.validation.ast_checker import validate_python_ast
 
 
@@ -75,15 +76,20 @@ async def chat_completions(
     # Step 1: Determine initial target route
     strategy = settings.ROUTING_STRATEGY
     target_route = "local"
+    routing_reason = "Default route"
 
     if strategy == "always_cloud":
         target_route = "cloud"
+        routing_reason = "Always cloud strategy"
     elif strategy == "always_local":
         target_route = "local"
+        routing_reason = "Always local strategy"
     elif strategy == "heuristic":
-        target_route, _ = route_heuristic(user_prompt)
+        target_route, routing_reason = route_heuristic(user_prompt)
+    elif strategy == "adaptive":
+        target_route, prob, routing_reason = route_adaptive(user_prompt, 
+    threshold=settings.ROUTER_PROBABILITY_THRESHOLD)
     else:
-        # Default to local exploration
         target_route = "local"
 
     escalated = False
