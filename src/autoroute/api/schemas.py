@@ -40,6 +40,8 @@ class RoutingMetadata(BaseModel):
     routing_strategy: str
     escalated: bool = False
     validation_passed: Optional[bool] = None
+    cache_hit: bool = False
+    cache_similarity: Optional[float] = None
     local_latency_ms: Optional[float] = None
     validation_latency_ms: Optional[float] = None
     total_latency_ms: float = 0.0

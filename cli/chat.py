@@ -39,7 +39,16 @@ def format_telemetry_badge(meta: dict, model_name: str, usage: dict) -> Panel:
 
     badge_text = Text()
 
-    if route == "LOCAL" and not escalated:
+    cache_hit = meta.get("cache_hit", False)
+    cache_sim = meta.get("cache_similarity")
+
+    if cache_hit:
+        badge_text.append("⚡ [ROUTE: SEMANTIC CACHE] ", style="bold bright_cyan")
+        badge_text.append(f"Model: {model_name} | ", style="cyan")
+        if cache_sim is not None:
+            badge_text.append(f"Similarity: {cache_sim*100:.1f}% | ", style="bold bright_yellow")
+        badge_text.append("Cost: $0.0000 | ", style="bold green")
+    elif route == "LOCAL" and not escalated:
         badge_text.append("⚡ [ROUTE: LOCAL SLM] ", style="bold green")
         badge_text.append(f"Model: {model_name} | ", style="green")
         badge_text.append(f"Cost: $0.0000 | ", style="bold green")
@@ -53,10 +62,13 @@ def format_telemetry_badge(meta: dict, model_name: str, usage: dict) -> Panel:
         badge_text.append(f"Model: {model_name} | ", style="blue")
         badge_text.append("Reason: High Complexity Task | ", style="cyan")
 
-    badge_text.append(f"Latency: {total_sec:.2f}s | ", style="dim white")
+    if total_sec < 0.05:
+        badge_text.append(f"Latency: {total_ms:.1f}ms | ", style="dim white")
+    else:
+        badge_text.append(f"Latency: {total_sec:.2f}s | ", style="dim white")
     badge_text.append(f"Tokens: {tokens}", style="dim white")
 
-    border_color = "green" if (route == "LOCAL" and not escalated) else ("magenta" if escalated else "blue")
+    border_color = "bright_cyan" if cache_hit else ("green" if (route == "LOCAL" and not escalated) else ("magenta" if escalated else "blue"))
     return Panel(badge_text, border_style=border_color, expand=False)
 
 

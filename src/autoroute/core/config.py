@@ -30,6 +30,12 @@ class Settings(BaseSettings):
     USE_DOCKER_SANDBOX: bool = False
     DOCKER_IMAGE: str = "python:3.12-slim"
 
+    # Semantic Caching
+    ENABLE_SEMANTIC_CACHE: bool = True
+    CACHE_SIMILARITY_THRESHOLD: float = 0.88  # 88% Cosine Similarity match
+    CACHE_EMBEDDING_MODEL: str = "all-MiniLM-L6-v2"
+    CACHE_DB_PATH: str = "data/semantic_cache.db"
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
