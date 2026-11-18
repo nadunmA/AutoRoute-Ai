@@ -42,11 +42,26 @@ app = FastAPI(
 
 
 def extract_python_code(content: str) -> str:
-    """Extracts python code blocks from markdown if present, otherwise returns raw text."""
-    pattern = r"```(?:python)?\s*\n(.*?)```"
-    matches = re.findall(pattern, content, re.DOTALL)
-    if matches:
-        return "\n\n".join(matches)
+    """Extracts python code blocks from markdown, ignoring non-python shell blocks."""
+    # 1. Match explicitly tagged python blocks
+    py_pattern = r"```(?:python|py)\s*\n(.*?)```"
+    py_matches = re.findall(py_pattern, content, re.DOTALL | re.IGNORECASE)
+    if py_matches:
+        valid_py = [b for b in py_matches if validate_python_ast(b).is_valid_syntax]
+        if valid_py:
+            return "\n\n".join(valid_py)
+        return "\n\n".join(py_matches)
+
+    # 2. Match code blocks excluding bash/shell/text/cmd
+    non_py_tags = r"(?:bash|sh|shell|zsh|terminal|cmd|powershell|text|json|yaml|yml|toml|markdown|md|dockerfile)"
+    generic_pattern = rf"```(?!{non_py_tags}\b)[a-zA-Z0-9_-]*\s*\n(.*?)```"
+    generic_matches = re.findall(generic_pattern, content, re.DOTALL | re.IGNORECASE)
+    if generic_matches:
+        valid_generic = [b for b in generic_matches if validate_python_ast(b).is_valid_syntax]
+        if valid_generic:
+            return "\n\n".join(valid_generic)
+        return "\n\n".join(generic_matches)
+
     return content
 
 
