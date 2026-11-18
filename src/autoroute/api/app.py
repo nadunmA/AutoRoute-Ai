@@ -1,5 +1,6 @@
 import time
 import re
+from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, BackgroundTasks
 from autoroute.core.config import settings
 from autoroute.core.logger import DecisionLog, log_decision_sync, calculate_cost_savings 
@@ -20,15 +21,24 @@ from autoroute.router.ml_router import route_adaptive
 from autoroute.validation.ast_checker import validate_python_ast
 
 
+ollama_client = OllamaClient()
+openai_client = OpenAIClient()
+semantic_cache = SemanticCache()
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Pre-warm semantic cache embedding model for sub-5ms lookups
+    semantic_cache.warmup()
+    yield
+
+
 app = FastAPI(
     title="AutoRoute AI Gateway",
     description="Adaptive Hybrid Local/Cloud LLM Gateway with Validation-Gated Escalation",
     version="0.1.0",
+    lifespan=lifespan,
 )
-
-ollama_client = OllamaClient()
-openai_client = OpenAIClient()
-semantic_cache = SemanticCache()
 
 
 def extract_python_code(content: str) -> str:
@@ -247,8 +257,9 @@ async def chat_completions(
     )
     background_tasks.add_task(log_decision_sync, log_entry)
 
-    # Populate semantic cache in background for valid responses
-    if settings.ENABLE_SEMANTIC_CACHE and final_content and (validation_passed or not escalated):
+    # Populate semantic cache in background for valid, authentic responses (Anti-Poisoning Guardrail)
+    is_simulated = "simulated" in final_model.lower()
+    if settings.ENABLE_SEMANTIC_CACHE and final_content and not is_simulated and (validation_passed or not escalated):
         background_tasks.add_task(
             semantic_cache.set,
             user_prompt,

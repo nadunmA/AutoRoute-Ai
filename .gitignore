@@ -46,6 +46,6 @@ htmlcov/
 
 # Local cache & data
 data/
-cache/
+/cache/
 logs/
 .benchmark_results/
