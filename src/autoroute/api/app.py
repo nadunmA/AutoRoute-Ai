@@ -1,8 +1,10 @@
 import time
 import re
+from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, BackgroundTasks
 from autoroute.core.config import settings
 from autoroute.core.logger import DecisionLog, log_decision_sync, calculate_cost_savings 
+from autoroute.cache.semantic_cache import SemanticCache
 from autoroute.api.schemas import (
     ChatCompletionRequest,
     ChatCompletionResponse,
@@ -19,14 +21,24 @@ from autoroute.router.ml_router import route_adaptive
 from autoroute.validation.ast_checker import validate_python_ast
 
 
+ollama_client = OllamaClient()
+openai_client = OpenAIClient()
+semantic_cache = SemanticCache()
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Pre-warm semantic cache embedding model for sub-5ms lookups
+    semantic_cache.warmup()
+    yield
+
+
 app = FastAPI(
     title="AutoRoute AI Gateway",
     description="Adaptive Hybrid Local/Cloud LLM Gateway with Validation-Gated Escalation",
     version="0.1.0",
+    lifespan=lifespan,
 )
-
-ollama_client = OllamaClient()
-openai_client = OpenAIClient()
 
 
 def extract_python_code(content: str) -> str:
@@ -72,6 +84,56 @@ async def chat_completions(
             break
 
     messages_payload = [{"role": m.role, "content": m.content} for m in request.messages]
+
+    # Step 0: Check Semantic Cache (Sub-5ms evaluation)
+    if settings.ENABLE_SEMANTIC_CACHE:
+        cached_entry = semantic_cache.get(user_prompt)
+        if cached_entry:
+            total_latency_ms = (time.perf_counter() - start_total) * 1000.0
+            telemetry = RoutingMetadata(
+                route_chosen="cache",
+                routing_strategy=settings.ROUTING_STRATEGY,
+                escalated=False,
+                validation_passed=True,
+                cache_hit=True,
+                cache_similarity=cached_entry.similarity,
+                total_latency_ms=total_latency_ms,
+            )
+            saved_tokens = cached_entry.tokens_saved or 150
+            cost_saved = calculate_cost_savings("local", 50, saved_tokens)
+            log_entry = DecisionLog(
+                request_id=f"req-cache-{int(time.time()*1000)}",
+                prompt_preview=user_prompt[:80].replace("\n", " "),
+                prompt_length=len(user_prompt),
+                route_chosen="cache",
+                routing_strategy=settings.ROUTING_STRATEGY,
+                validation_passed=True,
+                escalated=False,
+                local_latency_ms=0.0,
+                validation_latency_ms=0.0,
+                total_latency_ms=total_latency_ms,
+                prompt_tokens=50,
+                completion_tokens=saved_tokens,
+                cost_saved_usd=cost_saved,
+            )
+            background_tasks.add_task(log_decision_sync, log_entry)
+
+            return ChatCompletionResponse(
+                model=f"{cached_entry.model_used} (semantic-cache)",
+                choices=[
+                    ChatChoice(
+                        index=0,
+                        message=ChatMessage(role="assistant", content=cached_entry.response_content),
+                        finish_reason="stop",
+                    )
+                ],
+                usage=UsageInfo(
+                    prompt_tokens=50,
+                    completion_tokens=saved_tokens,
+                    total_tokens=50 + saved_tokens,
+                ),
+                autoroute_metadata=telemetry,
+            )
 
     # Step 1: Determine initial target route
     strategy = settings.ROUTING_STRATEGY
@@ -194,6 +256,17 @@ async def chat_completions(
         cost_saved_usd=cost_saved,
     )
     background_tasks.add_task(log_decision_sync, log_entry)
+
+    # Populate semantic cache in background for valid, authentic responses (Anti-Poisoning Guardrail)
+    is_simulated = "simulated" in final_model.lower()
+    if settings.ENABLE_SEMANTIC_CACHE and final_content and not is_simulated and (validation_passed or not escalated):
+        background_tasks.add_task(
+            semantic_cache.set,
+            user_prompt,
+            final_content,
+            final_model,
+            completion_tokens,
+        )
 
     return ChatCompletionResponse(
         model=final_model,
