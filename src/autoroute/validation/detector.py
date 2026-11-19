@@ -35,7 +35,12 @@ EXPLICIT_LANGUAGE_PATTERNS: List[Tuple[str, str]] = [
     ("javascript", r"\b(javascript|js|jsx|react|reactjs|nextjs|nodejs|express|vue|vuejs)\b"),
     ("python", r"\b(python|python3|py|fastapi|flask|django|numpy|pandas|pytest|pydantic)\b"),
     ("java", r"\b(java|spring\s*boot|springboot|maven|gradle|jvm)\b"),
-    ("go", r"\b(golang|goroutine|gin)\b|\bgo\s+(function|code|script|program|struct|channel)\b"),
+    (
+        "go",
+        r"\b(golang|goroutine|goroutines|gin|fiber|echo|net/http)\b"
+        r"|\b(in|using|with|a|for)\s+go\b"
+        r"|\bgo\s+(function|code|script|program|struct|channel|api|backend|server|service|handler|middleware|app|application|module|package|with)\b",
+    ),
     ("rust", r"\b(rust|cargo|borrow\s*checker)\b"),
     ("cpp", r"(c\+\+|\bcpp\b|\bstd::|\bcout\b)"),
     ("c", r"\bc\s+(language|program|code|pointer|struct)\b|\b(malloc|printf)\b"),
