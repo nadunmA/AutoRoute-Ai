@@ -38,6 +38,7 @@ class UsageInfo(BaseModel):
 class RoutingMetadata(BaseModel):
     route_chosen: str
     routing_strategy: str
+    detected_language: Optional[str] = "python"
     escalated: bool = False
     validation_passed: Optional[bool] = None
     cache_hit: bool = False
