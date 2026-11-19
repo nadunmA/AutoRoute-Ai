@@ -18,7 +18,8 @@ from autoroute.providers.ollama_client import OllamaClient
 from autoroute.providers.openai_client import OpenAIClient
 from autoroute.router.heuristics import route_heuristic
 from autoroute.router.ml_router import route_adaptive
-from autoroute.validation.ast_checker import validate_python_ast
+from autoroute.validation.detector import detect_language, extract_code_by_language
+from autoroute.validation.polyglot import validate_polyglot_syntax
 
 
 ollama_client = OllamaClient()
@@ -39,30 +40,6 @@ app = FastAPI(
     version="0.1.0",
     lifespan=lifespan,
 )
-
-
-def extract_python_code(content: str) -> str:
-    """Extracts python code blocks from markdown, ignoring non-python shell blocks."""
-    # 1. Match explicitly tagged python blocks
-    py_pattern = r"```(?:python|py)\s*\n(.*?)```"
-    py_matches = re.findall(py_pattern, content, re.DOTALL | re.IGNORECASE)
-    if py_matches:
-        valid_py = [b for b in py_matches if validate_python_ast(b).is_valid_syntax]
-        if valid_py:
-            return "\n\n".join(valid_py)
-        return "\n\n".join(py_matches)
-
-    # 2. Match code blocks excluding bash/shell/text/cmd
-    non_py_tags = r"(?:bash|sh|shell|zsh|terminal|cmd|powershell|text|json|yaml|yml|toml|markdown|md|dockerfile)"
-    generic_pattern = rf"```(?!{non_py_tags}\b)[a-zA-Z0-9_-]*\s*\n(.*?)```"
-    generic_matches = re.findall(generic_pattern, content, re.DOTALL | re.IGNORECASE)
-    if generic_matches:
-        valid_generic = [b for b in generic_matches if validate_python_ast(b).is_valid_syntax]
-        if valid_generic:
-            return "\n\n".join(valid_generic)
-        return "\n\n".join(generic_matches)
-
-    return content
 
 
 @app.get("/health", response_model=HealthResponse)
@@ -98,6 +75,7 @@ async def chat_completions(
             user_prompt = msg.content
             break
 
+    detected_lang = detect_language(user_prompt)
     messages_payload = [{"role": m.role, "content": m.content} for m in request.messages]
 
     # Step 0: Check Semantic Cache (Sub-5ms evaluation)
@@ -108,6 +86,7 @@ async def chat_completions(
             telemetry = RoutingMetadata(
                 route_chosen="cache",
                 routing_strategy=settings.ROUTING_STRATEGY,
+                detected_language=detected_lang,
                 escalated=False,
                 validation_passed=True,
                 cache_hit=True,
@@ -192,12 +171,12 @@ async def chat_completions(
             prompt_tokens = local_res["prompt_tokens"]
             completion_tokens = local_res["completion_tokens"]
 
-            # Step 3: Validation-Gated Escalation
+            # Step 3: Validation-Gated Escalation (Polyglot)
             val_start = time.perf_counter()
-            extracted_code = extract_python_code(raw_content)
-            ast_result = validate_python_ast(extracted_code)
+            extracted_code = extract_code_by_language(raw_content, detected_lang)
+            val_result = validate_polyglot_syntax(extracted_code, detected_lang)
             validation_latency_ms = (time.perf_counter() - val_start) * 1000.0
-            validation_passed = ast_result.is_valid_syntax
+            validation_passed = val_result.is_valid_syntax
 
             if validation_passed:
                 final_content = raw_content
@@ -246,6 +225,7 @@ async def chat_completions(
     telemetry = RoutingMetadata(
         route_chosen=target_route,
         routing_strategy=strategy,
+        detected_language=detected_lang,
         escalated=escalated,
         validation_passed=validation_passed,
         local_latency_ms=local_latency_ms,
