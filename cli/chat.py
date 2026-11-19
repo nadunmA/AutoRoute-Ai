@@ -41,24 +41,29 @@ def format_telemetry_badge(meta: dict, model_name: str, usage: dict) -> Panel:
 
     cache_hit = meta.get("cache_hit", False)
     cache_sim = meta.get("cache_similarity")
+    detected_lang = meta.get("detected_language", "python").upper()
 
     if cache_hit:
         badge_text.append("⚡ [ROUTE: SEMANTIC CACHE] ", style="bold bright_cyan")
+        badge_text.append(f"Lang: {detected_lang} | ", style="bold yellow")
         badge_text.append(f"Model: {model_name} | ", style="cyan")
         if cache_sim is not None:
             badge_text.append(f"Similarity: {cache_sim*100:.1f}% | ", style="bold bright_yellow")
         badge_text.append("Cost: $0.0000 | ", style="bold green")
     elif route == "LOCAL" and not escalated:
         badge_text.append("⚡ [ROUTE: LOCAL SLM] ", style="bold green")
+        badge_text.append(f"Lang: {detected_lang} | ", style="bold yellow")
         badge_text.append(f"Model: {model_name} | ", style="green")
         badge_text.append(f"Cost: $0.0000 | ", style="bold green")
-        badge_text.append(f"AST: {'Passed' if ast_passed else 'N/A'} | ", style="green")
+        badge_text.append(f"Syntax: {'Valid' if ast_passed else 'N/A'} | ", style="green")
     elif escalated:
         badge_text.append("☁️ [ROUTE: CLOUD ESCALATED] ", style="bold magenta")
+        badge_text.append(f"Lang: {detected_lang} | ", style="bold yellow")
         badge_text.append(f"Model: {model_name} | ", style="magenta")
         badge_text.append("Reason: Local Validation Failed | ", style="yellow")
     else:
         badge_text.append("☁️ [ROUTE: DIRECT CLOUD] ", style="bold blue")
+        badge_text.append(f"Lang: {detected_lang} | ", style="bold yellow")
         badge_text.append(f"Model: {model_name} | ", style="blue")
         badge_text.append("Reason: High Complexity Task | ", style="cyan")
 
