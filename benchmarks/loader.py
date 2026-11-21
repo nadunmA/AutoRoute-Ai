@@ -40,25 +40,39 @@ def load_humaneval_dataset(limit: Optional[int] = None) -> List[Dict]:
 
 def load_mbpp_dataset(limit: Optional[int] = None) -> List[Dict]:
     """
-    Loads MBPP dataset from Hugging Face datasets hub.
+    Loads Google MBPP (Mostly Basic Python Problems) dataset from Hugging Face hub.
+    Falls back to a built-in sample if network access is restricted.
     """
     try:
         from datasets import load_dataset
         ds = load_dataset("google-research-datasets/mbpp", "sanitized", split="test")
         records = []
         for row in ds:
+            prompt_text = row.get("prompt") or row.get("text", "")
             records.append({
                 "task_id": f"MBPP/{row['task_id']}",
-                "prompt": row["prompt"],
+                "prompt": prompt_text,
                 "test_list": row.get("test_list", []),
+                "test_setup_code": row.get("test_setup_code", ""),
                 "code": row.get("code", ""),
             })
             if limit and len(records) >= limit:
                 break
         return records
     except Exception as e:
-        print(f"[Warning] Could not load MBPP from Hugging Face ({e}).")
-        return []
+        print(f"[Warning] Could not load MBPP from Hugging Face ({e}). Using verification sample.")
+        return [
+            {
+                "task_id": "MBPP/1",
+                "prompt": "Write a function to find the minimum cost path to reach (m, n) from (0, 0) for the given cost matrix.",
+                "test_list": [
+                    "assert min_cost([[1, 2, 3], [4, 8, 2], [1, 5, 3]], 2, 2) == 8",
+                    "assert min_cost([[2, 3, 4], [5, 9, 3], [2, 6, 4]], 2, 2) == 12"
+                ],
+                "test_setup_code": "",
+                "code": "",
+            }
+        ]
 
 
 if __name__ == "__main__":

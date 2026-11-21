@@ -189,6 +189,11 @@ curl -X POST http://localhost:8000/v1/chat/completions \
   }'
 ```
 
+### 4. Interactive Terminal Chat Client
+
+Start the interactive polyglot chat client with real-time routing telemetry:
+python cli/chat.py
+
 ---
 
 ## 🔬 Benchmark Methodology & Training
