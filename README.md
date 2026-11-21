@@ -266,4 +266,4 @@ python benchmarks/runner.py
 ## 👤 Author
 
 **Nadun Algoda** — Full-Stack Software Developer
-[GitHub](https://github.com/nadunmA) · [LinkedIn](https://www.linkedin.com/in/nadun-algoda/)
+[GitHub](https://github.com/nadunmA) · [LinkedIn](https://www.linkedin.com/in/nadun-algoda)
