@@ -76,6 +76,15 @@ async def evaluate_problem(problem: dict) -> dict:
 
     status = "PASSED ✅" if sandbox_res.passed else "FAILED ❌"
 
+    # 2. Separate Semantic Cache hits from actual Cloud escalations
+    status_icon = "✅ PASS" if passed else "❌ FAIL"
+    if route_chosen == "cache":
+        route_icon = "⚡ CACHE"
+    elif route_chosen == "local" and not escalated:
+        route_icon = "⚡ LOCAL"
+    else:
+        route_icon = "☁️ CLOUD"
+
     result = {
         "task_id": task_id,
         "entry_point": entry_point,
@@ -88,7 +97,7 @@ async def evaluate_problem(problem: dict) -> dict:
         "error": sandbox_res.stderr.strip().splitlines()[-1] if (not sandbox_res.passed and sandbox_res.stderr.strip()) else None,
     }
 
-    print(f"Result: {status} | Route: {result['route_chosen']} | Latency: {result['total_latency_ms']:.1f}ms")
+    print(f"   -> Result: {status_icon} | Route: {route_icon} | Latency: {total_time_ms:.1f}ms | Sandbox: {sandbox_status}")
     return result
 
 
