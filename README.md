@@ -106,32 +106,52 @@ Evaluated across the complete 164-problem OpenAI HumanEval dataset running local
 
 ```text
 autoroute-ai/
+├── assets/
+│   ├── accuracy_comparison.png     # HumanEval Pass@1 baseline vs ML router plot
+│   └── routing_distribution.png    # Task routing distribution pie chart
 ├── benchmarks/
-│   ├── loader.py                   # Benchmark dataset loader (HumanEval)
-│   └── runner.py                   # Automated end-to-end gateway & sandbox harness
+│   ├── loader.py                   # Hugging Face benchmark dataset loader (HumanEval & MBPP)
+│   ├── runner.py                   # Automated HumanEval evaluation & sandbox harness
+│   ├── runner_mbpp.py              # Automated Google MBPP out-of-distribution benchmark runner
+│   └── plot_results.py             # 300 DPI publication chart generator
+├── cli/
+│   └── chat.py                     # Interactive terminal chat client with live telemetry badges
 ├── data/
+│   ├── generate_polyglot_dataset.py# Synthetic & balanced polyglot benchmark generator
 │   ├── humaneval_baseline.jsonl    # Heuristic baseline execution telemetry (164 tasks)
-│   └── humaneval_ml_router.jsonl   # ML adaptive router execution telemetry (164 tasks)
+│   ├── humaneval_ml_router.jsonl   # ML adaptive router execution telemetry (164 tasks)
+│   ├── mbpp_ml_router.jsonl        # Google MBPP out-of-distribution benchmark telemetry
+│   ├── polyglot_benchmark.jsonl    # Curated multi-language task dataset (JS, Java, Go, Python)
+│   └── semantic_cache.db           # SQLite vector store for persistent semantic caching
 ├── models/
-│   └── router.joblib               # Serialized Scikit-learn TF-IDF + LogReg pipeline
+│   ├── router.joblib               # Hybrid multimodal ML router (Text TF-IDF + Categorical One-Hot)
+│   └── router_python_v1.joblib     # Preserved v1 baseline model (HumanEval Python-only)
 ├── src/autoroute/
 │   ├── api/
-│   │   ├── app.py                  # FastAPI gateway, routing orchestration & fallback logic
-│   │   └── schemas.py              # OpenAI-compatible Pydantic request/response contracts
+│   │   ├── app.py                  # FastAPI gateway, polyglot routing orchestration & fallback logic
+│   │   └── schemas.py              # OpenAI-compatible Pydantic request/response schemas
+│   ├── cache/
+│   │   └── semantic_cache.py       # In-memory vectorized cosine similarity cache with SQLite persistence
 │   ├── core/
-│   │   ├── config.py               # Environment-driven Pydantic settings
-│   │   └── logger.py               # Async JSONL decision telemetry & cost calculator
+│   │   ├── config.py               # Environment-driven Pydantic settings & threshold configs
+│   │   └── logger.py               # Async JSONL decision telemetry & cost-saving analytics
 │   ├── providers/
-│   │   ├── ollama_client.py        # Async local Ollama inference client
-│   │   └── openai_client.py        # Async cloud LLM provider client
+│   │   ├── ollama_client.py        # Async local Ollama client (qwen2.5-coder:1.5b)
+│   │   └── openai_client.py        # Async cloud frontier client (OpenAI API / mock fallback)
 │   ├── router/
 │   │   ├── heuristics.py           # Rule-based baseline router (Approach D)
-│   │   ├── ml_router.py            # In-memory singleton ML probability router (Approach E)
-│   │   └── train.py                # Stratified training & evaluation pipeline
+│   │   ├── ml_router.py            # In-memory hybrid ML probability router (Approach E)
+│   │   └── train.py                # Stratified multimodal training & evaluation pipeline
 │   └── validation/
-│       ├── ast_checker.py          # Python AST syntax & structure gate
+│       ├── ast_checker.py          # Python AST syntax & declaration validator
+│       ├── detector.py             # Polyglot language detector & clean code block extractor
+│       ├── polyglot.py             # Universal syntax validator (Python, JS/TS, Go, Java, Rust)
 │       └── sandbox.py              # Timeout-enforced isolated code execution sandbox
-└── tests/                          # Unit & integration test suite
+├── tests/
+│   ├── test_health.py              # Health check endpoint unit tests
+│   └── test_validation.py          # AST syntax & sandbox verification tests
+├── pyproject.toml                  # PEP 621 package metadata, CLI entry points & dependencies
+└── README.md                       # Comprehensive project documentation & empirical benchmarks
 ```
 
 ---
@@ -189,6 +209,14 @@ curl -X POST http://localhost:8000/v1/chat/completions \
   }'
 ```
 
+### 4. Interactive Terminal Chat Client
+
+Start the interactive polyglot chat client with real-time routing telemetry:
+
+```bash
+python cli/chat.py
+```
+
 ---
 
 ## 🔬 Benchmark Methodology & Training
@@ -227,6 +255,19 @@ Evaluated using a hybrid feature matrix (`TF-IDF (1,2)-grams + Categorical Langu
 
 ---
 
+### 🧪 Out-of-Distribution (OOD) Generalization — Google MBPP (50 Tasks)
+
+Evaluated **zero-shot** (no MBPP fine-tuning or retraining) on 50 unseen tasks from the sanitized Google MBPP benchmark (`qwen2.5-coder:1.5b` on MacBook Air M2, cold cache):
+
+| Metric                |        Result        | Observation                                                              |
+| :-------------------- | :------------------: | :----------------------------------------------------------------------- |
+| **Total Evaluated**   |     **50 tasks**     | Unseen single-function Python problems (`MBPP/11`–`MBPP/102`)            |
+| **Local SLM Offload** | **50 / 50 (100.0%)** | Router recognized short utility prompts as edge-solvable (`$0` API cost) |
+| **Zero-Shot Pass@1**  | **34 / 50 (68.0%)**  | Solved over two-thirds of unseen tasks locally with 0 AST syntax errors  |
+| **Cloud Escalation**  |  **0 / 50 (0.0%)**   | Zero unnecessary frontier API calls on basic utility functions           |
+
+> **Domain-Shift Insight:** Because the ML router was trained on multi-line HumanEval docstrings, concise 1-sentence MBPP prompts receive high local confidence scores ($P(\text{Pass}) \ge 0.50$). While this achieves 100% cost savings on standard utilities, niche combinatorial/number-theory prompts (`bell_number`, `is_woodall`) highlight an opportunity to incorporate algorithmic keyword embeddings in future router iterations.
+
 ### Re-train the ML Router
 
 ```bash
@@ -260,5 +301,6 @@ python benchmarks/runner.py
 
 ## 👤 Author
 
-**Nadun Algoda** — Full-Stack Software Developer
-[GitHub](https://github.com/nadunmA) · [LinkedIn](https://www.linkedin.com/in/nadun-algoda/)
+**Nadun Algoda** — Full-Stack & AI Systems Developer
+
+[Portfolio](https://nadunalgoda.me) · [GitHub](https://github.com/nadunmA) · [LinkedIn](https://www.linkedin.com/in/nadunal21/)
