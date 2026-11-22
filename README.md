@@ -1,5 +1,7 @@
 # AutoRoute AI ⚡
 
+![AutoRoute Top TUI Dashboard](assets/dashboard.png)
+
 > **Quality-Constrained, Cost-Aware Adaptive Routing Gateway with Validation-Gated Escalation for Code Tasks**
 
 [![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
@@ -108,6 +110,7 @@ Evaluated across the complete 164-problem OpenAI HumanEval dataset running local
 autoroute-ai/
 ├── assets/
 │   ├── accuracy_comparison.png     # HumanEval Pass@1 baseline vs ML router plot
+│   ├── dashboard.png               # Real-time TOKENTOP-style TUI Observability Dashboard screenshot
 │   └── routing_distribution.png    # Task routing distribution pie chart
 ├── benchmarks/
 │   ├── loader.py                   # Hugging Face benchmark dataset loader (HumanEval & MBPP)
@@ -115,7 +118,8 @@ autoroute-ai/
 │   ├── runner_mbpp.py              # Automated Google MBPP out-of-distribution benchmark runner
 │   └── plot_results.py             # 300 DPI publication chart generator
 ├── cli/
-│   └── chat.py                     # Interactive terminal chat client with live telemetry badges
+│   ├── chat.py                     # Interactive terminal chat testing client (`autoroute`)
+│   └── dashboard.py                # Real-time TOKENTOP-style TUI Observability Dashboard (`autoroute top`)
 ├── data/
 │   ├── generate_polyglot_dataset.py# Synthetic & balanced polyglot benchmark generator
 │   ├── humaneval_baseline.jsonl    # Heuristic baseline execution telemetry (164 tasks)
@@ -123,6 +127,9 @@ autoroute-ai/
 │   ├── mbpp_ml_router.jsonl        # Google MBPP out-of-distribution benchmark telemetry
 │   ├── polyglot_benchmark.jsonl    # Curated multi-language task dataset (JS, Java, Go, Python)
 │   └── semantic_cache.db           # SQLite vector store for persistent semantic caching
+├── logs/
+│   ├── gateway.log                 # Gateway operational and diagnostic log stream
+│   └── gateway_decisions.jsonl     # Structured async JSONL decision telemetry (ROI, latency, AST status)
 ├── models/
 │   ├── router.joblib               # Hybrid multimodal ML router (Text TF-IDF + Categorical One-Hot)
 │   └── router_python_v1.joblib     # Preserved v1 baseline model (HumanEval Python-only)
@@ -137,7 +144,7 @@ autoroute-ai/
 │   │   └── logger.py               # Async JSONL decision telemetry & cost-saving analytics
 │   ├── providers/
 │   │   ├── ollama_client.py        # Async local Ollama client (qwen2.5-coder:1.5b)
-│   │   └── openai_client.py        # Async cloud frontier client (OpenAI API / mock fallback)
+│   │   └── openai_client.py        # Model-agnostic cloud frontier client (OpenAI, Groq, DeepSeek, Gemini)
 │   ├── router/
 │   │   ├── heuristics.py           # Rule-based baseline router (Approach D)
 │   │   ├── ml_router.py            # In-memory hybrid ML probability router (Approach E)
@@ -145,13 +152,14 @@ autoroute-ai/
 │   └── validation/
 │       ├── ast_checker.py          # Python AST syntax & declaration validator
 │       ├── detector.py             # Polyglot language detector & clean code block extractor
-│       ├── polyglot.py             # Universal syntax validator (Python, JS/TS, Go, Java, Rust)
+│       ├── polyglot.py             # Universal syntax validator (Python, JS/TS, Go, Java, Rust, SQL)
 │       └── sandbox.py              # Timeout-enforced isolated code execution sandbox
 ├── tests/
 │   ├── test_health.py              # Health check endpoint unit tests
 │   └── test_validation.py          # AST syntax & sandbox verification tests
+├── LICENSE                         # MIT Open Source License
 ├── pyproject.toml                  # PEP 621 package metadata, CLI entry points & dependencies
-└── README.md                       # Comprehensive project documentation & empirical benchmarks
+└── README.md                       # Comprehensive project documentation, benchmarks & architectural guide                     # Comprehensive project documentation & empirical benchmarks
 ```
 
 ---
@@ -215,6 +223,14 @@ Start the interactive polyglot chat client with real-time routing telemetry:
 
 ```bash
 python cli/chat.py
+```
+
+### 5. Real-Time Observability Dashboard (`autoroute-top`)
+
+Launch the live terminal telemetry monitor to track routing ratios, ROI cost savings, cache hit rates, and AST rescue events in real time:
+
+```bash
+autoroute-top
 ```
 
 ---
@@ -301,6 +317,6 @@ python benchmarks/runner.py
 
 ## 👤 Author
 
-**Nadun Algoda** — Full-Stack & AI Systems Developer
+**Nadun Algoda** — Full-Stack Developer
 
 [Portfolio](https://nadunalgoda.me) · [GitHub](https://github.com/nadunmA) · [LinkedIn](https://www.linkedin.com/in/nadunal21/)
