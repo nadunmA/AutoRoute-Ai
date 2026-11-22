@@ -36,6 +36,11 @@ class Settings(BaseSettings):
     CACHE_EMBEDDING_MODEL: str = "all-MiniLM-L6-v2"
     CACHE_DB_PATH: str = "data/semantic_cache.db"
     
+    # Cloud LLM (Any OpenAI-Compatible Provider: OpenAI, OpenRouter, Groq, Gemini, etc.)
+    CLOUD_BASE_URL: str = "https://api.openai.com/v1"
+    OPENAI_API_KEY: str = ""
+    CLOUD_MODEL: str = "gpt-4o-mini"
+    CLOUD_TIMEOUT_SECONDS: float = 30.0
 
     model_config = SettingsConfigDict(
         env_file=".env",

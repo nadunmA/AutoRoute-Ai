@@ -13,11 +13,17 @@ from autoroute.core.config import settings
 class OpenAIClient:
     """Async client to communicate with OpenAI frontier models or simulate cloud responses."""
 
-    def __init__(self, api_key: Optional[str] = None, model: Optional[str] = None):
+    def __init__(
+        self,
+        api_key: Optional[str] = None,
+        model: Optional[str] = None,
+        base_url: Optional[str] = None,
+    ):
         self.api_key = api_key or settings.OPENAI_API_KEY
         self.model = model or settings.CLOUD_MODEL
         self.timeout = settings.CLOUD_TIMEOUT_SECONDS
-        self.base_url = "https://api.openai.com/v1"
+        # Uses settings.CLOUD_BASE_URL and strips any trailing slash for safety
+        self.base_url = (base_url or settings.CLOUD_BASE_URL).rstrip("/")
 
     async def chat(
         self,
@@ -29,12 +35,12 @@ class OpenAIClient:
         # -------------------------------------------------------------
         # 1. REAL OPENAI API CALL (If have a real key)
         # -------------------------------------------------------------
-        if self.api_key:
+        if self.api_key or self.base_url != "https://api.openai.com/v1":
             url = f"{self.base_url}/chat/completions"
-            headers = {
-                "Authorization": f"Bearer {self.api_key}",
-                "Content-Type": "application/json",
-            }
+            headers = {"Content-Type": "application/json"}
+            if self.api_key:
+                headers["Authorization"] = f"Bearer {self.api_key}"
+
             payload = {
                 "model": self.model,
                 "messages": messages,
