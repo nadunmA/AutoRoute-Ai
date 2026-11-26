@@ -230,7 +230,7 @@ python cli/chat.py
 Launch the live terminal telemetry monitor to track routing ratios, ROI cost savings, cache hit rates, and AST rescue events in real time:
 
 ```bash
-autoroute-top
+autoroute top
 ```
 
 ---
