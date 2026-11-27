@@ -1,0 +1,28 @@
+# AutoRoute AI — Unified Gateway Configuration
+# Precedence: Environment Variables > .env (secrets) > autoroute.yaml > defaults
+
+gateway:
+  host: "0.0.0.0"
+  port: 8000
+  debug: false
+
+local:
+  ollama_base_url: "http://localhost:11434"
+  model: "qwen2.5-coder:1.5b"
+  timeout_seconds: 30.0
+
+cloud:
+  # Any OpenAI-compatible provider (OpenAI, Groq, DeepSeek, OpenRouter, Gemini)
+  base_url: "https://api.openai.com/v1"
+  model: "gpt-4o-mini"
+  timeout_seconds: 30.0
+
+routing:
+  strategy: "adaptive" # adaptive | heuristic | always_local | always_cloud
+  probability_threshold: 0.50
+
+semantic_cache:
+  enabled: true
+  similarity_threshold: 0.88
+  embedding_model: "all-MiniLM-L6-v2"
+  db_path: "data/semantic_cache.db"
