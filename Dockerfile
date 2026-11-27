@@ -18,18 +18,19 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # Copy packaging specifications
 COPY pyproject.toml README.md ./
 
-# Install python dependencies including ML extras
-RUN pip install --no-cache-dir --upgrade pip && \
+# Install python dependencies including ML extras (CPU-only PyTorch to keep image small)
+RUN mkdir -p src/autoroute && touch src/autoroute/__init__.py && \
+    pip install --no-cache-dir --upgrade pip && \
+    pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu && \
     pip install --no-cache-dir ".[ml]"
 
-# Copy source code, serialized ML models, CLI, and data
+# Copy source code, serialized ML models, and CLI
 COPY src/ ./src/
 COPY models/ ./models/
 COPY cli/ ./cli/
-COPY data/ ./data/
 
-# Create logs directory for async telemetry stream
-RUN mkdir -p /app/logs
+# Create logs and data directories
+RUN mkdir -p /app/logs /app/data
 
 # Install package in editable mode
 RUN pip install --no-cache-dir -e .
@@ -38,7 +39,7 @@ RUN pip install --no-cache-dir -e .
 EXPOSE 8000
 
 # Healthcheck probe (verified every 15s)
-HEALTHCHECK --interval=15s --timeout=5s --start-period=5s --retries=3 \
+HEALTHCHECK --interval=15s --timeout=5s --start-period=20s --retries=3 \
     CMD curl -f http://localhost:8000/health || exit 1
 
 # Start uvicorn gateway
