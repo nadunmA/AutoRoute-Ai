@@ -1,5 +1,6 @@
+import json
 import time
-from typing import Dict, List, Optional
+from typing import AsyncIterator, Dict, List, Optional
 import httpx
 from autoroute.core.config import settings
 
@@ -17,17 +18,13 @@ class OllamaClient:
         messages: List[Dict[str, str]],
         temperature: float = 0.2,
     ) -> Dict:
-        """
-        Sends a chat completion request to the local Ollama instance.
-        """
+        """Sends a non-streaming chat completion request to the local Ollama instance."""
         url = f"{self.base_url}/api/chat"
         payload = {
             "model": self.model,
             "messages": messages,
             "stream": False,
-            "options": {
-                "temperature": temperature,
-            },
+            "options": {"temperature": temperature},
         }
 
         start_time = time.perf_counter()
@@ -37,7 +34,6 @@ class OllamaClient:
             data = response.json()
 
         latency_ms = (time.perf_counter() - start_time) * 1000.0
-
         message_content = data.get("message", {}).get("content", "")
         eval_count = data.get("eval_count", 0)
         prompt_eval_count = data.get("prompt_eval_count", 0)
@@ -49,6 +45,36 @@ class OllamaClient:
             "completion_tokens": eval_count,
             "model": self.model,
         }
+
+    async def chat_stream(
+        self,
+        messages: List[Dict[str, str]],
+        temperature: float = 0.2,
+    ) -> AsyncIterator[str]:
+        """Streams token chunks asynchronously from local Ollama /api/chat."""
+        url = f"{self.base_url}/api/chat"
+        payload = {
+            "model": self.model,
+            "messages": messages,
+            "stream": True,
+            "options": {"temperature": temperature},
+        }
+
+        async with httpx.AsyncClient(timeout=self.timeout) as client:
+            async with client.stream("POST", url, json=payload) as response:
+                response.raise_for_status()
+                async for line in response.aiter_lines():
+                    if not line.strip():
+                        continue
+                    try:
+                        chunk = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    token = chunk.get("message", {}).get("content", "")
+                    if token:
+                        yield token
+                    if chunk.get("done", False):
+                        break
 
     async def is_available(self) -> bool:
         """Checks if Ollama service is reachable and responsive."""
