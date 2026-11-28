@@ -1,11 +1,7 @@
-"""OpenAI Frontier Cloud Client with intelligent Mock Fallback.
-If OPENAI_API_KEY is present, connects to the real OpenAI API.
-If OPENAI_API_KEY is missing, gracefully falls back to a simulated frontier response.
-"""
-
 import asyncio
+import json
 import time
-from typing import Dict, List, Optional
+from typing import Any, AsyncIterator, Dict, List, Optional
 import httpx
 from autoroute.core.config import settings
 
@@ -22,30 +18,31 @@ class OpenAIClient:
         self.api_key = api_key or settings.OPENAI_API_KEY
         self.model = model or settings.CLOUD_MODEL
         self.timeout = settings.CLOUD_TIMEOUT_SECONDS
-        # Uses settings.CLOUD_BASE_URL and strips any trailing slash for safety
         self.base_url = (base_url or settings.CLOUD_BASE_URL).rstrip("/")
 
     async def chat(
         self,
-        messages: List[Dict[str, str]],
+        messages: List[Dict[str, Any]],
         temperature: float = 0.2,
+        tools: Optional[List[Dict[str, Any]]] = None,
+        tool_choice: Optional[Any] = None,
     ) -> Dict:
         """Sends a chat completion request to real OpenAI API, or triggers mock if key is missing."""
-
-        # -------------------------------------------------------------
-        # 1. REAL OPENAI API CALL (If have a real key)
-        # -------------------------------------------------------------
         if self.api_key or self.base_url != "https://api.openai.com/v1":
             url = f"{self.base_url}/chat/completions"
             headers = {"Content-Type": "application/json"}
             if self.api_key:
                 headers["Authorization"] = f"Bearer {self.api_key}"
 
-            payload = {
+            payload: Dict[str, Any] = {
                 "model": self.model,
                 "messages": messages,
                 "temperature": temperature,
             }
+            if tools:
+                payload["tools"] = tools
+            if tool_choice is not None:
+                payload["tool_choice"] = tool_choice
 
             start_time = time.perf_counter()
             async with httpx.AsyncClient(timeout=self.timeout) as client:
@@ -58,29 +55,22 @@ class OpenAIClient:
             usage = data.get("usage", {})
 
             return {
-                "content": choice.get("content", ""),
+                "content": choice.get("content") or "",
                 "latency_ms": latency_ms,
                 "prompt_tokens": usage.get("prompt_tokens", 0),
                 "completion_tokens": usage.get("completion_tokens", 0),
                 "model": self.model,
             }
 
-        # -------------------------------------------------------------
-        # 2. MOCK FRONTIER FALLBACK (Simulates at $0 if no key is provided)
-        # -------------------------------------------------------------
+        # Mock Frontier Fallback
         start_time = time.perf_counter()
-
-        
         await asyncio.sleep(0.35)
-
-        # Extracting the function name from the user's prompt
         user_prompt = ""
         for m in reversed(messages):
             if m.get("role") == "user":
-                user_prompt = m.get("content", "")
+                user_prompt = str(m.get("content", ""))
                 break
 
-        # Simulated Frontier output
         mock_content = (
             "```python\n"
             "def solution(*args, **kwargs):\n"
@@ -88,15 +78,67 @@ class OpenAIClient:
             "    return True\n"
             "```"
         )
-
         latency_ms = (time.perf_counter() - start_time) * 1000.0
-        prompt_tokens = len(user_prompt.split()) * 2
-        completion_tokens = 35
-
         return {
             "content": mock_content,
             "latency_ms": latency_ms,
-            "prompt_tokens": prompt_tokens,
-            "completion_tokens": completion_tokens,
+            "prompt_tokens": len(user_prompt.split()) * 2,
+            "completion_tokens": 35,
             "model": f"{self.model}-simulated",
         }
+
+    async def chat_stream(
+        self,
+        messages: List[Dict[str, Any]],
+        temperature: float = 0.2,
+        tools: Optional[List[Dict[str, Any]]] = None,
+        tool_choice: Optional[Any] = None,
+    ) -> AsyncIterator[str]:
+        """Streams token chunks from OpenAI-compatible Cloud API (or simulated fallback)."""
+        if self.api_key or self.base_url != "https://api.openai.com/v1":
+            url = f"{self.base_url}/chat/completions"
+            headers = {"Content-Type": "application/json"}
+            if self.api_key:
+                headers["Authorization"] = f"Bearer {self.api_key}"
+
+            payload: Dict[str, Any] = {
+                "model": self.model,
+                "messages": messages,
+                "temperature": temperature,
+                "stream": True,
+            }
+            if tools:
+                payload["tools"] = tools
+            if tool_choice is not None:
+                payload["tool_choice"] = tool_choice
+
+            async with httpx.AsyncClient(timeout=self.timeout) as client:
+                async with client.stream("POST", url, headers=headers, json=payload) as response:
+                    response.raise_for_status()
+                    async for line in response.aiter_lines():
+                        if not line or not line.startswith("data:"):
+                            continue
+                        data_str = line[len("data:"):].strip()
+                        if data_str == "[DONE]":
+                            break
+                        try:
+                            chunk = json.loads(data_str)
+                            delta = chunk["choices"][0].get("delta", {})
+                            content = delta.get("content")
+                            if content:
+                                yield content
+                        except (json.JSONDecodeError, KeyError, IndexError):
+                            continue
+            return
+
+        # Simulated Cloud Stream (when no API key is configured)
+        mock_tokens = [
+            "```python\n",
+            "def solution(*args, **kwargs):\n",
+            "    \"\"\"Optimal solution generated by Cloud Frontier Model.\"\"\"\n",
+            "    return True\n",
+            "```",
+        ]
+        for tok in mock_tokens:
+            await asyncio.sleep(0.05)
+            yield tok

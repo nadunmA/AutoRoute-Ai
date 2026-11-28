@@ -1,19 +1,24 @@
-import time
+import json
 import re
+import time
+import httpx
+import uuid
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, HTTPException, BackgroundTasks
-from autoroute.core.config import settings
-from autoroute.core.logger import DecisionLog, log_decision_sync, calculate_cost_savings 
-from autoroute.cache.semantic_cache import SemanticCache
+from fastapi import BackgroundTasks, FastAPI, HTTPException
+from fastapi.responses import StreamingResponse
+
 from autoroute.api.schemas import (
+    ChatChoice,
     ChatCompletionRequest,
     ChatCompletionResponse,
-    ChatChoice,
     ChatMessage,
-    UsageInfo,
-    RoutingMetadata,
     HealthResponse,
+    RoutingMetadata,
+    UsageInfo,
 )
+from autoroute.cache.semantic_cache import SemanticCache
+from autoroute.core.config import settings
+from autoroute.core.logger import DecisionLog, calculate_cost_savings, log_decision_sync
 from autoroute.providers.ollama_client import OllamaClient
 from autoroute.providers.openai_client import OpenAIClient
 from autoroute.router.heuristics import route_heuristic
@@ -37,9 +42,75 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="AutoRoute AI Gateway",
     description="Adaptive Hybrid Local/Cloud LLM Gateway with Validation-Gated Escalation",
-    version="0.1.0",
+    version="0.2.0",
     lifespan=lifespan,
 )
+
+
+def _extract_text_content(content) -> str:
+    """Safely extracts plain text from string or OpenAI multimodal array content."""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "\n".join(
+            item.get("text", "")
+            for item in content
+            if isinstance(item, dict) and item.get("type") == "text"
+        )
+    return str(content or "")
+
+
+def _format_provider_error(err: Exception, provider_name: str = "Cloud") -> HTTPException:
+    """Translates upstream provider exceptions into actionable HTTP responses."""
+    if isinstance(err, httpx.TimeoutException):
+        return HTTPException(
+            status_code=504,
+            detail=f"{provider_name} provider timed out. Increase timeout in autoroute.yaml or check connectivity.",
+        )
+    if isinstance(err, httpx.HTTPStatusError):
+        code = err.response.status_code
+        if code == 401:
+            return HTTPException(
+                status_code=401,
+                detail=f"{provider_name} authentication failed (401). Verify OPENAI_API_KEY in .env.",
+            )
+        if code == 429:
+            return HTTPException(
+                status_code=429,
+                detail=f"{provider_name} rate limit exceeded (429). Please retry shortly.",
+            )
+        if code == 404:
+            return HTTPException(
+                status_code=404,
+                detail=f"Configured {provider_name} model not found (404). Run `autoroute doctor` to inspect.",
+            )
+        return HTTPException(status_code=code, detail=f"{provider_name} HTTP error ({code}): {err.response.text[:200]}")
+
+    return HTTPException(status_code=502, detail=f"{provider_name} error: {str(err)}")
+
+
+def _format_sse_chunk(
+    chunk_id: str,
+    created: int,
+    model: str,
+    content: str = "",
+    finish_reason=None,
+) -> str:
+    """Formats a single OpenAI-compatible Server-Sent Event (SSE) chunk."""
+    payload = {
+        "id": chunk_id,
+        "object": "chat.completion.chunk",
+        "created": created,
+        "model": model,
+        "choices": [
+            {
+                "index": 0,
+                "delta": {"content": content} if content else {},
+                "finish_reason": finish_reason,
+            }
+        ],
+    }
+    return f"data: {json.dumps(payload)}\n\n"
 
 
 @app.get("/health", response_model=HealthResponse)
@@ -47,7 +118,7 @@ async def health_check():
     """Health check endpoint providing runtime configuration status."""
     return HealthResponse(
         status="healthy",
-        version="0.1.0",
+        version="0.2.0",
         routing_strategy=settings.ROUTING_STRATEGY,
         local_model=settings.LOCAL_MODEL,
         cloud_model=settings.CLOUD_MODEL,
@@ -58,41 +129,33 @@ async def health_check():
 
 @app.post("/v1/chat/completions", response_model=ChatCompletionResponse)
 async def chat_completions(
-    
-    request: ChatCompletionRequest, 
-    background_tasks: BackgroundTasks,):
-
+    request: ChatCompletionRequest,
+    background_tasks: BackgroundTasks,
+):
     """
-    OpenAI-compatible chat completions proxy endpoint with adaptive routing
-    and validation-gated escalation.
+    OpenAI-compatible chat completions proxy endpoint with adaptive routing,
+    SSE streaming support, and validation-gated escalation.
     """
     start_total = time.perf_counter()
 
-    # Extract user prompt from messages
+    # Extract user prompt safely (supports both string & IDE multimodal list payloads)
     user_prompt = ""
     for msg in reversed(request.messages):
         if msg.role == "user":
-            user_prompt = msg.content
+            user_prompt = _extract_text_content(msg.content)
             break
 
     detected_lang = detect_language(user_prompt)
-    messages_payload = [{"role": m.role, "content": m.content} for m in request.messages]
+    messages_payload = [
+        {"role": m.role, "content": _extract_text_content(m.content)}
+        for m in request.messages
+    ]
 
-    # Step 0: Check Semantic Cache (Sub-5ms evaluation)
-    if settings.ENABLE_SEMANTIC_CACHE:
+    # Step 0: Check Semantic Cache (Sub-5ms evaluation, bypass if tools are requested)
+    if settings.ENABLE_SEMANTIC_CACHE and not request.tools:
         cached_entry = semantic_cache.get(user_prompt)
         if cached_entry:
             total_latency_ms = (time.perf_counter() - start_total) * 1000.0
-            telemetry = RoutingMetadata(
-                route_chosen="cache",
-                routing_strategy=settings.ROUTING_STRATEGY,
-                detected_language=detected_lang,
-                escalated=False,
-                validation_passed=True,
-                cache_hit=True,
-                cache_similarity=cached_entry.similarity,
-                total_latency_ms=total_latency_ms,
-            )
             saved_tokens = cached_entry.tokens_saved or 150
             cost_saved = calculate_cost_savings("local", 50, saved_tokens)
             log_entry = DecisionLog(
@@ -112,6 +175,27 @@ async def chat_completions(
             )
             background_tasks.add_task(log_decision_sync, log_entry)
 
+            if request.stream:
+                async def stream_cached():
+                    cid = f"chatcmpl-{uuid.uuid4().hex[:12]}"
+                    ts = int(time.time())
+                    model_name = f"{cached_entry.model_used} (semantic-cache)"
+                    yield _format_sse_chunk(cid, ts, model_name, cached_entry.response_content)
+                    yield _format_sse_chunk(cid, ts, model_name, "", finish_reason="stop")
+                    yield "data: [DONE]\n\n"
+
+                return StreamingResponse(stream_cached(), media_type="text/event-stream")
+
+            telemetry = RoutingMetadata(
+                route_chosen="cache",
+                routing_strategy=settings.ROUTING_STRATEGY,
+                detected_language=detected_lang,
+                escalated=False,
+                validation_passed=True,
+                cache_hit=True,
+                cache_similarity=cached_entry.similarity,
+                total_latency_ms=total_latency_ms,
+            )
             return ChatCompletionResponse(
                 model=f"{cached_entry.model_used} (semantic-cache)",
                 choices=[
@@ -134,7 +218,10 @@ async def chat_completions(
     target_route = "local"
     routing_reason = "Default route"
 
-    if strategy == "always_cloud":
+    if request.tools or request.tool_choice is not None:
+        target_route = "cloud"
+        routing_reason = "IDE tool-calling payload pre-routed to Cloud"
+    elif strategy == "always_cloud":
         target_route = "cloud"
         routing_reason = "Always cloud strategy"
     elif strategy == "always_local":
@@ -143,11 +230,80 @@ async def chat_completions(
     elif strategy == "heuristic":
         target_route, routing_reason = route_heuristic(user_prompt)
     elif strategy == "adaptive":
-        target_route, prob, routing_reason = route_adaptive(user_prompt, 
-    threshold=settings.ROUTER_PROBABILITY_THRESHOLD)
+        target_route, prob, routing_reason = route_adaptive(
+            user_prompt,
+            threshold=settings.ROUTER_PROBABILITY_THRESHOLD,
+        )
     else:
         target_route = "local"
 
+    # Step 1.5: SSE Streaming Mode (Upfront Routing for IDE compatibility)
+    if request.stream:
+        async def event_generator():
+            cid = f"chatcmpl-{uuid.uuid4().hex[:12]}"
+            ts = int(time.time())
+            collected_tokens = []
+            used_model = settings.LOCAL_MODEL if target_route == "local" else settings.CLOUD_MODEL
+            stream_escalated = False
+
+            try:
+                if target_route == "local":
+                    try:
+                        async for token in ollama_client.chat_stream(
+                            messages=messages_payload,
+                            temperature=request.temperature or 0.2,
+                        ):
+                            collected_tokens.append(token)
+                            yield _format_sse_chunk(cid, ts, used_model, token)
+                    except Exception:
+                        # Fallback to Cloud if Ollama fails to connect or stream
+                        stream_escalated = True
+                        used_model = f"{settings.CLOUD_MODEL} (escalated-stream)"
+                        async for token in openai_client.chat_stream(
+                            messages=messages_payload,
+                            temperature=request.temperature or 0.2,
+                            tools=request.tools,
+                            tool_choice=request.tool_choice,
+                        ):
+                            collected_tokens.append(token)
+                            yield _format_sse_chunk(cid, ts, used_model, token)
+                else:
+                    async for token in openai_client.chat_stream(
+                        messages=messages_payload,
+                        temperature=request.temperature or 0.2,
+                        tools=request.tools,
+                        tool_choice=request.tool_choice,
+                    ):
+                        collected_tokens.append(token)
+                        yield _format_sse_chunk(cid, ts, used_model, token)
+            finally:
+                yield _format_sse_chunk(cid, ts, used_model, "", finish_reason="stop")
+                yield "data: [DONE]\n\n"
+
+                stream_latency_ms = (time.perf_counter() - start_total) * 1000.0
+                approx_prompt_tok = max(1, len(user_prompt.split()) * 2)
+                approx_comp_tok = max(1, len(collected_tokens))
+                eff_route = "cloud" if stream_escalated else target_route
+                log_entry = DecisionLog(
+                    request_id=f"req-stream-{int(time.time()*1000)}",
+                    prompt_preview=user_prompt[:80].replace("\n", " "),
+                    prompt_length=len(user_prompt),
+                    route_chosen=eff_route,
+                    routing_strategy=f"{strategy}-stream",
+                    validation_passed=None,
+                    escalated=stream_escalated,
+                    local_latency_ms=stream_latency_ms if eff_route == "local" else None,
+                    validation_latency_ms=0.0,
+                    total_latency_ms=stream_latency_ms,
+                    prompt_tokens=approx_prompt_tok,
+                    completion_tokens=approx_comp_tok,
+                    cost_saved_usd=calculate_cost_savings(eff_route, approx_prompt_tok, approx_comp_tok),
+                )
+                log_decision_sync(log_entry)
+
+        return StreamingResponse(event_generator(), media_type="text/event-stream")
+
+    # Step 2: Non-Streaming Route Execution (with AST Validation-Gated Escalation)
     escalated = False
     validation_passed = None
     local_latency_ms = None
@@ -157,10 +313,8 @@ async def chat_completions(
     prompt_tokens = 0
     completion_tokens = 0
 
-    # Step 2: Route execution
     if target_route == "local":
         try:
-            # Send to Local SLM (Ollama)
             local_res = await ollama_client.chat(
                 messages=messages_payload,
                 temperature=request.temperature or 0.2,
@@ -181,11 +335,12 @@ async def chat_completions(
             if validation_passed:
                 final_content = raw_content
             else:
-                # Local validation failed -> Escalate to Cloud
                 escalated = True
                 cloud_res = await openai_client.chat(
                     messages=messages_payload,
                     temperature=request.temperature or 0.2,
+                    tools=request.tools,
+                    tool_choice=request.tool_choice,
                 )
                 final_content = cloud_res["content"]
                 final_model = f"{cloud_res['model']} (escalated)"
@@ -193,12 +348,13 @@ async def chat_completions(
                 completion_tokens += cloud_res["completion_tokens"]
 
         except Exception as e:
-            # Fallback directly to cloud if local model encounters an operational error
             escalated = True
             try:
                 cloud_res = await openai_client.chat(
                     messages=messages_payload,
                     temperature=request.temperature or 0.2,
+                    tools=request.tools,
+                    tool_choice=request.tool_choice,
                 )
                 final_content = cloud_res["content"]
                 final_model = f"{cloud_res['model']} (escalated-fallback)"
@@ -211,14 +367,19 @@ async def chat_completions(
                 )
     else:
         # Direct Cloud Route
-        cloud_res = await openai_client.chat(
-            messages=messages_payload,
-            temperature=request.temperature or 0.2,
-        )
-        final_content = cloud_res["content"]
-        final_model = cloud_res["model"]
-        prompt_tokens = cloud_res["prompt_tokens"]
-        completion_tokens = cloud_res["completion_tokens"]
+        try:
+            cloud_res = await openai_client.chat(
+                messages=messages_payload,
+                temperature=request.temperature or 0.2,
+                tools=request.tools,
+                tool_choice=request.tool_choice,
+            )
+            final_content = cloud_res["content"]
+            final_model = cloud_res["model"]
+            prompt_tokens = cloud_res["prompt_tokens"]
+            completion_tokens = cloud_res["completion_tokens"]
+        except Exception as cloud_err:
+            raise _format_provider_error(cloud_err, "Cloud")
 
     total_latency_ms = (time.perf_counter() - start_total) * 1000.0
 
@@ -233,8 +394,11 @@ async def chat_completions(
         total_latency_ms=total_latency_ms,
     )
 
-    # Record structured decision log in the background (Non-blocking)
-    cost_saved = calculate_cost_savings(target_route if not escalated else "cloud", prompt_tokens, completion_tokens)
+    cost_saved = calculate_cost_savings(
+        target_route if not escalated else "cloud",
+        prompt_tokens,
+        completion_tokens,
+    )
     log_entry = DecisionLog(
         request_id=f"req-{int(time.time()*1000)}",
         prompt_preview=user_prompt[:80].replace("\n", " "),
@@ -252,9 +416,14 @@ async def chat_completions(
     )
     background_tasks.add_task(log_decision_sync, log_entry)
 
-    # Populate semantic cache in background for valid, authentic responses (Anti-Poisoning Guardrail)
     is_simulated = "simulated" in final_model.lower()
-    if settings.ENABLE_SEMANTIC_CACHE and final_content and not is_simulated and (validation_passed or not escalated):
+    if (
+        settings.ENABLE_SEMANTIC_CACHE
+        and final_content
+        and not is_simulated
+        and not request.tools
+        and (validation_passed or not escalated)
+    ):
         background_tasks.add_task(
             semantic_cache.set,
             user_prompt,

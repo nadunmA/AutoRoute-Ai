@@ -22,7 +22,7 @@ COPY pyproject.toml README.md ./
 RUN mkdir -p src/autoroute && touch src/autoroute/__init__.py && \
     pip install --no-cache-dir --upgrade pip && \
     pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu && \
-    pip install --no-cache-dir ".[ml]"
+    pip install --no-cache-dir .
 
 # Copy source code, serialized ML models, and CLI
 COPY src/ ./src/
