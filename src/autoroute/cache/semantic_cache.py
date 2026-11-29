@@ -1,18 +1,30 @@
-"""Semantic Caching Engine for AutoRoute AI Gateway.
-Stores prompt vector embeddings in SQLite and performs vectorized cosine similarity in memory.
-Achieves <5ms response times on cache hits at $0.00 cost.
+"""Semantic Caching & Episodic Failure Memory Engine for AutoRoute AI Gateway.
+
+- Stores prompt vector embeddings in SQLite (WAL mode for concurrent access).
+- Performs <1ms vectorized cosine similarity in memory for $0 cache hits.
+- Maintains a model-scoped, bounded Episodic Failure Memory (`failure_patterns`)
+  to pre-emptively bypass local SLM inference on prompts similar to past AST failures.
+- Supports single-pass embedding vector reuse to avoid double CPU inference.
 """
 
+import logging
 import os
 import sqlite3
+import threading
 import time
 from dataclasses import dataclass
 from typing import List, Optional, Tuple
+
 import numpy as np
 import torch
 from sentence_transformers import SentenceTransformer
 
 from autoroute.core.config import settings
+
+logger = logging.getLogger("autoroute.cache")
+
+MAX_CACHE_ENTRIES = 2000
+MAX_FAILURE_MEMORY = 500
 
 
 @dataclass
@@ -25,46 +37,77 @@ class CachedResult:
 
 
 class SemanticCache:
-    """In-memory Vectorized Cache with SQLite persistence."""
+    """Thread-safe In-memory Vectorized Cache + Episodic Failure Memory with SQLite WAL persistence."""
 
     def __init__(
         self,
         db_path: Optional[str] = None,
         model_name: Optional[str] = None,
         similarity_threshold: Optional[float] = None,
+        local_model_tag: Optional[str] = None,
+        max_cache_entries: int = MAX_CACHE_ENTRIES,
+        max_failure_memory: int = MAX_FAILURE_MEMORY,
     ):
-
         self.db_path = db_path or settings.CACHE_DB_PATH
         self.model_name = model_name or settings.CACHE_EMBEDDING_MODEL
-        self.threshold = similarity_threshold or settings.CACHE_SIMILARITY_THRESHOLD
+        self.threshold = (
+            similarity_threshold
+            if similarity_threshold is not None
+            else settings.CACHE_SIMILARITY_THRESHOLD
+        )
+        self.local_model_tag = local_model_tag or getattr(settings, "LOCAL_MODEL", "unknown")
+        self.max_cache_entries = max_cache_entries
+        self.max_failure_memory = max_failure_memory
         self.enabled = settings.ENABLE_SEMANTIC_CACHE
 
+        self._lock = threading.Lock()
         self._model: Optional[SentenceTransformer] = None
+
+        # Semantic response cache (in-memory index)
         self.prompts: List[str] = []
         self.embeddings: Optional[np.ndarray] = None
         self.responses: List[str] = []
         self.models: List[str] = []
         self.tokens_saved: List[int] = []
 
+        # Layer 3: Episodic Failure-Pattern Memory ("Amygdala Reflex")
+        self.failure_prompts: List[str] = []
+        self.failure_embeddings: Optional[np.ndarray] = None
+
         if self.enabled:
             self._init_db()
             self._load_cache_into_memory()
+            self._load_failures_into_memory()
+
+    def _connect(self) -> sqlite3.Connection:
+        """Creates a SQLite connection configured with WAL mode for high concurrency."""
+        db_dir = os.path.dirname(self.db_path)
+        if db_dir:
+            os.makedirs(db_dir, exist_ok=True)
+        conn = sqlite3.connect(self.db_path, timeout=10.0, check_same_thread=False)
+        conn.execute("PRAGMA journal_mode=WAL;")
+        conn.execute("PRAGMA synchronous=NORMAL;")
+        return conn
 
     def _get_model(self) -> SentenceTransformer:
         if self._model is None:
             self._model = SentenceTransformer(self.model_name)
         return self._model
 
+    def encode_prompt(self, prompt: str) -> np.ndarray:
+        """Encodes a prompt into an L2-normalized float32 vector."""
+        model = self._get_model()
+        with torch.inference_mode():
+            vec = model.encode(prompt, convert_to_numpy=True, normalize_embeddings=True)
+        return np.asarray(vec, dtype=np.float32)
+
     def warmup(self):
         """Pre-warms the embedding model into memory during server startup."""
         if self.enabled:
-            model = self._get_model()
-            with torch.inference_mode():
-                model.encode("warmup", convert_to_numpy=True, normalize_embeddings=True)
+            self.encode_prompt("warmup")
 
     def _init_db(self):
-        os.makedirs(os.path.dirname(self.db_path), exist_ok=True)
-        with sqlite3.connect(self.db_path) as conn:
+        with self._connect() as conn:
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS semantic_cache (
@@ -79,106 +122,280 @@ class SemanticCache:
                 );
                 """
             )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS failure_patterns (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    prompt TEXT NOT NULL,
+                    embedding BLOB NOT NULL,
+                    local_model TEXT NOT NULL DEFAULT 'unknown',
+                    language TEXT DEFAULT 'python',
+                    error_reason TEXT DEFAULT 'ast_fail',
+                    created_at REAL NOT NULL
+                );
+                """
+            )
+            # Safe schema migration for existing SQLite databases created before `local_model` existed
+            cols = {
+                row[1]
+                for row in conn.execute("PRAGMA table_info(failure_patterns);").fetchall()
+            }
+            if "local_model" not in cols:
+                conn.execute(
+                    "ALTER TABLE failure_patterns ADD COLUMN local_model TEXT NOT NULL DEFAULT 'unknown';"
+                )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_failure_patterns_model ON failure_patterns(local_model, id);"
+            )
             conn.commit()
 
     def _load_cache_into_memory(self):
-        """Loads cached embeddings into a NumPy 2D array for <1ms vectorized cosine search."""
+        """Loads bounded cached response embeddings into a NumPy 2D array for <1ms cosine search."""
         if not os.path.exists(self.db_path):
             return
 
-        with sqlite3.connect(self.db_path) as conn:
-            cursor = conn.cursor()
-            cursor.execute(
-                "SELECT prompt, embedding, response_content, model_used, tokens_saved FROM semantic_cache"
-            )
-            rows = cursor.fetchall()
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT prompt, embedding, response_content, model_used, tokens_saved
+                FROM semantic_cache
+                ORDER BY id DESC
+                LIMIT ?
+                """,
+                (self.max_cache_entries,),
+            ).fetchall()
 
         if not rows:
             return
 
         vec_list = []
-        for prompt, emb_bytes, response, model, tokens in rows:
+        for prompt, emb_bytes, response, model, tokens in reversed(rows):
             self.prompts.append(prompt)
             self.responses.append(response)
             self.models.append(model)
             self.tokens_saved.append(tokens)
-            vec = np.frombuffer(emb_bytes, dtype=np.float32)
-            vec_list.append(vec)
+            vec_list.append(np.frombuffer(emb_bytes, dtype=np.float32))
 
         if vec_list:
             self.embeddings = np.vstack(vec_list)
 
+    def _load_failures_into_memory(self):
+        """Loads recent failure pattern embeddings scoped to the active `local_model_tag`."""
+        if not os.path.exists(self.db_path):
+            return
 
-    def get(self, prompt: str) -> Optional[CachedResult]:
-        """Checks if a semantically equivalent prompt exists in the cache."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT prompt, embedding
+                FROM failure_patterns
+                WHERE local_model = ?
+                ORDER BY id DESC
+                LIMIT ?
+                """,
+                (self.local_model_tag, self.max_failure_memory),
+            ).fetchall()
+
+        if not rows:
+            return
+
+        vec_list = []
+        for prompt, emb_bytes in reversed(rows):
+            self.failure_prompts.append(prompt)
+            vec_list.append(np.frombuffer(emb_bytes, dtype=np.float32))
+
+        if vec_list:
+            self.failure_embeddings = np.vstack(vec_list)
+
+    def get(
+        self, prompt: str, query_vec: Optional[np.ndarray] = None
+    ) -> Optional[CachedResult]:
+        """Checks if a semantically equivalent verified prompt exists in the cache."""
         if not self.enabled or self.embeddings is None or len(self.prompts) == 0:
             return None
 
-        # Compute query vector and normalize
-        model = self._get_model()
-        with torch.inference_mode():
-            q_vec = model.encode(prompt, convert_to_numpy=True, normalize_embeddings=True)
+        q_vec = query_vec if query_vec is not None else self.encode_prompt(prompt)
 
-        # Vectorized dot product (Cosine Similarity since vectors are L2-normalized)
-        similarities = np.dot(self.embeddings, q_vec)
-        best_idx = int(np.argmax(similarities))
-        best_score = float(similarities[best_idx])
+        with self._lock:
+            similarities = np.dot(self.embeddings, q_vec)
+            best_idx = int(np.argmax(similarities))
+            best_score = float(similarities[best_idx])
+            if best_score < self.threshold:
+                return None
 
-        if best_score >= self.threshold:
-            # Update hit count asynchronously in DB
-            self._increment_hit(self.prompts[best_idx])
-            return CachedResult(
+            matched_prompt = self.prompts[best_idx]
+            result = CachedResult(
                 response_content=self.responses[best_idx],
                 model_used=self.models[best_idx],
                 similarity=best_score,
-                matched_prompt=self.prompts[best_idx],
+                matched_prompt=matched_prompt,
                 tokens_saved=self.tokens_saved[best_idx],
             )
 
-        return None
+        self._increment_hit(matched_prompt)
+        return result
 
-    def set(self, prompt: str, response_content: str, model_used: str, tokens_saved: int = 0):
-        """Saves a new prompt and completion pair into cache memory and SQLite."""
+    def set(
+        self,
+        prompt: str,
+        response_content: str,
+        model_used: str,
+        tokens_saved: int = 0,
+        query_vec: Optional[np.ndarray] = None,
+    ):
+        """Saves a verified prompt and completion pair into bounded memory and SQLite."""
         if not self.enabled or not response_content:
             return
 
-        model = self._get_model()
-        with torch.inference_mode():
-            vec = model.encode(prompt, convert_to_numpy=True, normalize_embeddings=True)
-        vec_bytes = vec.astype(np.float32).tobytes()
+        vec = query_vec if query_vec is not None else self.encode_prompt(prompt)
+        vec_bytes = vec.tobytes()
 
-        # Update in-memory index
-        self.prompts.append(prompt)
-        self.responses.append(response_content)
-        self.models.append(model_used)
-        self.tokens_saved.append(tokens_saved)
+        with self._lock:
+            self.prompts.append(prompt)
+            self.responses.append(response_content)
+            self.models.append(model_used)
+            self.tokens_saved.append(tokens_saved)
 
-        if self.embeddings is None:
-            self.embeddings = np.array([vec], dtype=np.float32)
-        else:
-            self.embeddings = np.vstack([self.embeddings, vec])
+            if self.embeddings is None:
+                self.embeddings = np.array([vec], dtype=np.float32)
+            else:
+                self.embeddings = np.vstack([self.embeddings, vec])
 
-        # Persist to SQLite
-        try:
-            with sqlite3.connect(self.db_path) as conn:
-                conn.execute(
-                    """
-                    INSERT INTO semantic_cache (prompt, embedding, response_content, model_used, tokens_saved, created_at)
-                    VALUES (?, ?, ?, ?, ?, ?)
-                    """,
-                    (prompt, vec_bytes, response_content, model_used, tokens_saved, time.time()),
-                )
-                conn.commit()
-        except Exception:
-            pass
+            # Evict oldest in-memory entries beyond max_cache_entries
+            if len(self.prompts) > self.max_cache_entries:
+                overflow = len(self.prompts) - self.max_cache_entries
+                self.prompts = self.prompts[overflow:]
+                self.responses = self.responses[overflow:]
+                self.models = self.models[overflow:]
+                self.tokens_saved = self.tokens_saved[overflow:]
+                self.embeddings = self.embeddings[overflow:]
+
+            try:
+                with self._connect() as conn:
+                    conn.execute(
+                        """
+                        INSERT INTO semantic_cache
+                        (prompt, embedding, response_content, model_used, tokens_saved, created_at)
+                        VALUES (?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            prompt,
+                            vec_bytes,
+                            response_content,
+                            model_used,
+                            tokens_saved,
+                            time.time(),
+                        ),
+                    )
+                    conn.execute(
+                        """
+                        DELETE FROM semantic_cache
+                        WHERE id NOT IN (
+                            SELECT id FROM semantic_cache ORDER BY id DESC LIMIT ?
+                        )
+                        """,
+                        (self.max_cache_entries,),
+                    )
+                    conn.commit()
+            except Exception as exc:
+                logger.warning("Failed to persist semantic cache entry to SQLite: %s", exc)
+
+    def has_similar_failure(
+        self,
+        prompt: str,
+        failure_threshold: float = 0.85,
+        query_vec: Optional[np.ndarray] = None,
+    ) -> Tuple[bool, float]:
+        """Layer 3 (Episodic Memory): Returns (True, similarity) if prompt resembles a past local failure."""
+        if (
+            not self.enabled
+            or self.failure_embeddings is None
+            or len(self.failure_prompts) == 0
+        ):
+            return False, 0.0
+
+        q_vec = query_vec if query_vec is not None else self.encode_prompt(prompt)
+        with self._lock:
+            sims = np.dot(self.failure_embeddings, q_vec)
+            best_sim = float(np.max(sims))
+        return (best_sim >= failure_threshold), best_sim
+
+    def record_failure(
+        self,
+        prompt: str,
+        language: str = "python",
+        error_reason: str = "ast_fail",
+        query_vec: Optional[np.ndarray] = None,
+    ):
+        """Records a failed local SLM prompt into model-scoped Episodic Failure Memory."""
+        if not self.enabled or not prompt.strip():
+            return
+
+        vec = query_vec if query_vec is not None else self.encode_prompt(prompt)
+        vec_bytes = vec.tobytes()
+
+        with self._lock:
+            # Skip near-identical failure patterns already stored
+            if self.failure_embeddings is not None and len(self.failure_prompts) > 0:
+                if float(np.max(np.dot(self.failure_embeddings, vec))) >= 0.96:
+                    return
+
+            self.failure_prompts.append(prompt)
+            if self.failure_embeddings is None:
+                self.failure_embeddings = np.array([vec], dtype=np.float32)
+            else:
+                self.failure_embeddings = np.vstack([self.failure_embeddings, vec])
+
+            # Keep in-memory array bounded
+            if len(self.failure_prompts) > self.max_failure_memory:
+                self.failure_prompts = self.failure_prompts[-self.max_failure_memory :]
+                self.failure_embeddings = self.failure_embeddings[-self.max_failure_memory :]
+
+            try:
+                with self._connect() as conn:
+                    conn.execute(
+                        """
+                        INSERT INTO failure_patterns
+                        (prompt, embedding, local_model, language, error_reason, created_at)
+                        VALUES (?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            prompt,
+                            vec_bytes,
+                            self.local_model_tag,
+                            language,
+                            error_reason,
+                            time.time(),
+                        ),
+                    )
+                    conn.execute(
+                        """
+                        DELETE FROM failure_patterns
+                        WHERE local_model = ?
+                          AND id NOT IN (
+                              SELECT id FROM failure_patterns
+                              WHERE local_model = ?
+                              ORDER BY id DESC
+                              LIMIT ?
+                          )
+                        """,
+                        (
+                            self.local_model_tag,
+                            self.local_model_tag,
+                            self.max_failure_memory,
+                        ),
+                    )
+                    conn.commit()
+            except Exception as exc:
+                logger.warning("Failed to persist episodic failure pattern to SQLite: %s", exc)
 
     def _increment_hit(self, prompt: str):
         try:
-            with sqlite3.connect(self.db_path) as conn:
+            with self._connect() as conn:
                 conn.execute(
                     "UPDATE semantic_cache SET hit_count = hit_count + 1 WHERE prompt = ?",
                     (prompt,),
                 )
                 conn.commit()
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("Failed to increment semantic cache hit_count: %s", exc)
