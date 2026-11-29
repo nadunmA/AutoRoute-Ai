@@ -55,7 +55,7 @@ class SemanticCache:
             if similarity_threshold is not None
             else settings.CACHE_SIMILARITY_THRESHOLD
         )
-        self.local_model_tag = local_model_tag or settings.LOCAL_SLM_MODEL
+        self.local_model_tag = local_model_tag or getattr(settings, "LOCAL_MODEL", "unknown")
         self.max_cache_entries = max_cache_entries
         self.max_failure_memory = max_failure_memory
         self.enabled = settings.ENABLE_SEMANTIC_CACHE
