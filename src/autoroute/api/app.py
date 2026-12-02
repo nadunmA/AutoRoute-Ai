@@ -21,6 +21,7 @@ from autoroute.core.config import settings
 from autoroute.core.logger import DecisionLog, calculate_cost_savings, log_decision_sync
 from autoroute.providers.ollama_client import OllamaClient
 from autoroute.providers.openai_client import OpenAIClient
+from autoroute.router.adaptive_brain import adaptive_brain
 from autoroute.router.heuristics import route_heuristic
 from autoroute.router.ml_router import route_adaptive
 from autoroute.validation.detector import detect_language, extract_code_by_language
@@ -217,23 +218,34 @@ async def chat_completions(
     strategy = settings.ROUTING_STRATEGY
     target_route = "local"
     routing_reason = "Default route"
+    decision_reason = "local_accepted"
 
     if request.tools or request.tool_choice is not None:
         target_route = "cloud"
         routing_reason = "IDE tool-calling payload pre-routed to Cloud"
+        decision_reason = "pre_routed_tools"
+
     elif strategy == "always_cloud":
         target_route = "cloud"
         routing_reason = "Always cloud strategy"
+        decision_reason = "pre_routed_cloud"
+
     elif strategy == "always_local":
         target_route = "local"
         routing_reason = "Always local strategy"
+        decision_reason = "pre_routed_local"
+
     elif strategy == "heuristic":
         target_route, routing_reason = route_heuristic(user_prompt)
+        decision_reason = "pre_routed_local" if target_route == "local" else "pre_routed_cloud"
+
     elif strategy == "adaptive":
-        target_route, prob, routing_reason = route_adaptive(
-            user_prompt,
-            threshold=settings.ROUTER_PROBABILITY_THRESHOLD,
-        )
+        target_route, prob, routing_reason, decision_reason = adaptive_brain.decide_route(
+         user_prompt,
+         threshold=settings.ROUTER_PROBABILITY_THRESHOLD,
+         cache=semantic_cache,
+     )
+
     else:
         target_route = "local"
 
@@ -333,34 +345,29 @@ async def chat_completions(
             validation_passed = val_result.is_valid_syntax
 
             if validation_passed:
-                final_content = raw_content
-            else:
-                escalated = True
-                cloud_res = await openai_client.chat(
-                    messages=messages_payload,
-                    temperature=request.temperature or 0.2,
-                    tools=request.tools,
-                    tool_choice=request.tool_choice,
-                )
-                final_content = cloud_res["content"]
-                final_model = f"{cloud_res['model']} (escalated)"
-                prompt_tokens += cloud_res["prompt_tokens"]
-                completion_tokens += cloud_res["completion_tokens"]
 
-        except Exception as e:
-            escalated = True
-            try:
-                cloud_res = await openai_client.chat(
-                    messages=messages_payload,
-                    temperature=request.temperature or 0.2,
-                    tools=request.tools,
-                    tool_choice=request.tool_choice,
-                )
-                final_content = cloud_res["content"]
-                final_model = f"{cloud_res['model']} (escalated-fallback)"
-                prompt_tokens = cloud_res["prompt_tokens"]
-                completion_tokens = cloud_res["completion_tokens"]
-            except Exception as cloud_err:
+             final_content = raw_content
+             decision_reason = "canary_probe_passed" if decision_reason == "canary_probe" else "local_accepted"
+             background_tasks.add_task(adaptive_brain.learn_from_feedback, user_prompt, True)
+
+            else:
+             escalated = True
+             decision_reason = "escalated_ast_fail"
+             background_tasks.add_task(adaptive_brain.learn_from_feedback, user_prompt, False)
+             background_tasks.add_task(semantic_cache.record_failure, user_prompt, detected_lang, "ast_fail")
+             cloud_res = await openai_client.chat(
+                 messages=messages_payload,
+                 temperature=request.temperature or 0.2,
+                 tools=request.tools,
+                 tool_choice=request.tool_choice,
+             )
+
+             final_content = cloud_res["content"]
+             final_model = f"{cloud_res['model']} (escalated)"
+             prompt_tokens += cloud_res["prompt_tokens"]
+             completion_tokens += cloud_res["completion_tokens"]
+
+        except Exception as cloud_err:
                 raise HTTPException(
                     status_code=500,
                     detail=f"Both local SLM and cloud escalation failed: {str(e)} | {str(cloud_err)}",
@@ -413,6 +420,8 @@ async def chat_completions(
         prompt_tokens=prompt_tokens,
         completion_tokens=completion_tokens,
         cost_saved_usd=cost_saved,
+        decision_reason=decision_reason,
+        brain_generation=adaptive_brain.generation,
     )
     background_tasks.add_task(log_decision_sync, log_entry)
 
