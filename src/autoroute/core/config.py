@@ -89,6 +89,11 @@ class Settings(BaseSettings):
     CACHE_EMBEDDING_MODEL: str = "all-MiniLM-L6-v2"
     CACHE_DB_PATH: str = "data/semantic_cache.db"
 
+    # Adaptive Self-Learning Brain (Online SGD + Bandit + Failure Memory)
+    ENABLE_ONLINE_LEARNING: bool = True
+    CANARY_EXPLORATION_RATE: float = 0.10
+    FAILURE_SIMILARITY_THRESHOLD: float = 0.85
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
