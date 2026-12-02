@@ -44,8 +44,15 @@ ENV/
 .coverage
 htmlcov/
 
-# Local cache & data
-data/
+# Local cache & runtime databases
+data/*.db
+data/*.db-wal
+data/*.db-shm
 /cache/
 logs/
 .benchmark_results/
+
+# Generated benchmark run outputs (keep realworld_eval.jsonl)
+data/humaneval_*.jsonl
+data/mbpp_*.jsonl
+data/polyglot_benchmark.jsonl
