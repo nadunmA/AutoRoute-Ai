@@ -2,82 +2,162 @@
 
 ![AutoRoute Top TUI Dashboard](assets/dashboard.png)
 
-> **Quality-Constrained, Cost-Aware Adaptive Routing Gateway with Validation-Gated Escalation for Code Tasks**
+> **Quality-Constrained, Cost-Aware Adaptive Hybrid LLM Routing Gateway with Deterministic Validation-Gated Escalation & Continual Online Learning**
 
 [![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
 [![Scikit-Learn](https://img.shields.io/badge/Scikit--Learn-F7931E?logo=scikitlearn&logoColor=white)](https://scikit-learn.org/)
 [![Ollama](https://img.shields.io/badge/Local_SLM-Qwen2.5--Coder--1.5B-000000)](https://ollama.com/)
+[![Docker](https://img.shields.io/badge/Docker-805MB_Slim-2496ED?logo=docker&logoColor=white)](Dockerfile)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-**AutoRoute AI** is an intelligent, OpenAI-compatible API gateway designed to optimize the trade-off between inference cost, latency, and output quality. Instead of blindly routing all requests to expensive frontier cloud models (e.g., GPT-4o, GPT-4o-mini), AutoRoute AI dynamically assesses task complexity using a trained supervised ML router (`TF-IDF + Class-Balanced Logistic Regression`). Simpler tasks are served locally in `<1 ms` routing overhead using quantized Small Language Models (SLMs) running natively on edge hardware (Apple Silicon via Ollama).
+**AutoRoute AI** is an OpenAI-compatible local-to-cloud API gateway built to cut LLM coding costs without sacrificing code quality. Instead of sending every prompt to expensive frontier APIs, AutoRoute AI combines a **vector semantic cache**, a **3-layer adaptive ML router**, and a **<1 ms deterministic syntax/AST validation gate** to offload routine coding tasks to a local Small Language Model (SLM) on consumer hardware (Apple Silicon via Ollama) at **$0 API cost**—while transparently escalating complex or invalid outputs to any OpenAI-compatible Cloud Frontier provider (OpenAI, Groq, DeepSeek, OpenRouter, or Gemini).
 
-Generated outputs are strictly verified through an isolated validation pipeline (Python `ast` syntax checks, execution timeouts, and subprocess/Docker sandbox testing). If and only if the local SLM fails validation—or if the local runtime is unavailable—the request is escalated transparently to a frontier cloud model with structured failover logging.
+---
+
+## ⚡ 3-Minute Quickstart
+
+Drop AutoRoute AI in front of **Cursor, Cline, Continue, or any OpenAI SDK script** in under 3 minutes:
+
+### 1. Clone & Install
+
+```bash
+git clone https://github.com/nadunmA/AutoRoute-Ai.git
+cd AutoRoute-Ai
+python3.12 -m venv .venv && source .venv/bin/activate
+pip install -e .
+```
+
+### 2. Pull a Local Model & Verify Setup (`autoroute doctor`)
+
+```bash
+ollama pull qwen2.5-coder:1.5b
+autoroute doctor
+```
+
+> Configure models, thresholds, and providers in `autoroute.yaml`. Add `OPENAI_API_KEY=sk-...` to `.env` for live cloud escalation (or run without a key using the built-in `$0` simulated cloud fallback).
+
+### 3. Start the Gateway Proxy
+
+```bash
+autoroute serve
+# Or run via Docker Compose (optimized CPU-PyTorch image):
+# docker compose up -d
+```
+
+### 4. Send Your First Streaming Request (or Connect Your IDE)
+
+```bash
+curl -N http://localhost:8000/v1/chat/completions \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "autoroute-default",
+    "stream": true,
+    "messages": [{"role": "user", "content": "Write a python function to reverse a string"}]
+  }'
+```
+
+Point **Cursor / Cline / Continue / OpenAI Python SDK** to:
+
+```text
+base_url = "http://localhost:8000/v1"
+```
+
+### 5. Monitor Live Telemetry (`autoroute top`)
+
+```bash
+autoroute top
+```
 
 ---
 
 ## 🏛️ System Architecture
 
 ```text
-Client Request (OpenAI-compatible /v1/chat/completions)
-                     │
-                     ▼
-         FastAPI Routing Gateway
-                     │
-                     ▼
-        ML Confidence Router (<1 ms)
-    (TF-IDF (1,2)-grams + Balanced LogReg)
-                     │
-         ┌───────────┴────────────────┐
-         │                            │
-  [P(Pass) >= 0.50]            [P(Pass) < 0.50]
-   (Local Route)             (Direct Cloud Route)
-         │                            │
-         ▼                            ▼
-  Ollama SLM (Local)             OpenAI API
- (Qwen2.5-Coder 1.5B)          (gpt-4o-mini)
-         │                            │
-         ▼                            │
-  Validation Sandbox                  │
-  (AST + Subprocess/Docker)           │
-         │                            │
-    ┌────┴────┐                       │
- [Pass]     [Fail / Offline]          │
-    │         │                       │
-    │         └───────────────────────┼──────► Return Cloud Response
-    ▼                                 │
-Return Local Response                 ▼
-                        Non-Blocking JSONL Telemetry
+Client / IDE / Agent (/v1/chat/completions — stream=True or False)
+                              │
+                              ▼
+    Step 0: Vector Semantic Cache (all-MiniLM-L6-v2 + LRU Cache)
+         [Cosine >= 0.88] ─────────────────────► Instant Response (~150ms, $0)
+                              │ (Cache Miss)
+                              ▼
+    Step 1: 3-Layer Adaptive Self-Learning Brain (~1.9 ms)
+      • Tool-Calling Guard: `tools` payload ────► Direct Cloud Route
+      • Layer 3 (Episodic Failure Memory): Past fail sim >= 0.85 ► Direct Cloud
+      • Layer 1 (Offline TF-IDF/One-Hot + Online SGD partial_fit)
+      • Layer 2 (Epsilon-Greedy Canary Bandit: 10% boundary exploration)
+                              │
+             ┌────────────────┴────────────────┐
+             │                                 │
+    [P(Pass) >= 0.65]                 [P(Pass) < 0.65]
+      (Local Route)                 (Direct Cloud Route)
+             │                                 │
+             ▼                                 ▼
+     Ollama Edge SLM               Cloud Frontier Provider
+   (Qwen2.5-Coder 1.5B)         (OpenAI / Groq / DeepSeek / etc.)
+             │                                 │
+     ┌───────┴────────┐                        │
+[stream=True]   [stream=False]                 │
+     │                ▼                        │
+     │     Polyglot AST / Syntax Gate          │
+     │       (Python AST, Node, Braces)        │
+     │           ┌────┴────┐                   │
+     │        [Pass]    [Fail / Offline]       │
+     │           │         │                   │
+     │     Online SGD      └───────────────────┼──► Cloud Rescue (↻ ESCALATED)
+     │     partial_fit(1)  partial_fit(0) +    │    + Record Failure Pattern
+     │           │         Failure Memory      │
+     ▼           ▼                             ▼
+        Return Response / SSE Stream + Async JSONL Telemetry
+                              │
+                              ▼
+             Live TUI Dashboard (`autoroute top`)
 ```
-
----
-
-## 🎯 Key Objectives
-
-1. **Sub-Millisecond Adaptive Routing:** Classify incoming coding prompts using supervised ML probability estimation to decide whether a local 1.5B SLM can solve the task reliably.
-2. **Validation-Gated Escalation & Graceful Degradation:** Ensure local outputs pass rigorous AST syntax and unit-test verification before responding; seamlessly cascade to cloud models upon validation failure or runtime downtime.
-3. **OpenAI API Compatibility:** Act as a drop-in proxy for existing LLM clients (`base_url="http://localhost:8000/v1"`).
-4. **Empirical Benchmarking on Low-Resource Hardware:** Evaluate real-world cost vs. latency vs. Pass@1 retention across standard coding benchmarks (HumanEval, MBPP) on an 8GB M2 MacBook Air.
 
 ---
 
 ## 🛠️ Technology Stack
 
-| Layer             | Technologies                                                               |
-| :---------------- | :------------------------------------------------------------------------- |
-| **Backend & API** | Python 3.12+, FastAPI, Pydantic v2, Uvicorn, HTTPX                         |
-| **Local LLM**     | Ollama, `qwen2.5-coder:1.5b` (Q4_K_M, Metal acceleration)                  |
-| **Cloud LLM**     | OpenAI API (`gpt-4o-mini` / configurable frontier endpoint)                |
-| **ML & Routing**  | Scikit-learn (TfidfVectorizer + LogisticRegression), Pandas, NumPy, Joblib |
-| **Validation**    | Python `ast`, Isolated Subprocess & Docker Sandbox, Execution Timeouts     |
-| **Telemetry**     | Async FastAPI BackgroundTasks, Structured JSONL Decision & Cost Logs       |
-| **Evaluation**    | OpenAI HumanEval (164 problems), MBPP, Hugging Face `datasets`             |
+| Layer                       | Technologies                                                                                                                            |
+| :-------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------- |
+| **Backend & API**           | Python 3.12+, FastAPI, Pydantic v2, Uvicorn, HTTPX, OpenAI SSE Streaming                                                                |
+| **Configuration**           | Unified `autoroute.yaml` + `.env` / ENV precedence (`pydantic-settings`, PyYAML)                                                        |
+| **Local Edge SLM**          | Ollama (`qwen2.5-coder:1.5b` Q4_K_M, Apple Silicon Metal acceleration)                                                                  |
+| **Cloud Frontier**          | Model-agnostic OpenAI-compatible client (OpenAI, Groq, DeepSeek, OpenRouter, Gemini)                                                    |
+| **ML & Adaptive Brain**     | Scikit-learn (`ColumnTransformer`, `TfidfVectorizer`, `LogisticRegression`, `HashingVectorizer`, `SGDClassifier.partial_fit()`), Joblib |
+| **Semantic Cache & Memory** | `SentenceTransformer("all-MiniLM-L6-v2")`, LRU Embedding Cache, SQLite WAL Mode                                                         |
+| **Validation & Sandbox**    | Python `ast`, Node.js `--check`, Delimiter Balance Checker, Isolated Subprocess/Docker Sandbox                                          |
+| **CLI & Observability**     | Rich Full-Screen TUI (`autoroute top`), Diagnostic CLI (`autoroute doctor`), Async JSONL Logs                                           |
+| **Infra & Testing**         | Docker (805 MB CPU-PyTorch slim image), Docker Compose, Pytest, GitHub Actions CI                                                       |
 
 ---
 
-## 📊 Empirical Benchmark Results (HumanEval — 164 Tasks)
+## 📊 Empirical Benchmarks & Real-World Calibration
 
-Evaluated across the complete 164-problem OpenAI HumanEval dataset running locally on consumer Apple Silicon hardware (**MacBook Air M2, 8GB Unified Memory**) with `qwen2.5-coder:1.5b`:
+### 1. Real-World IDE Calibration (120 Practical Prompts)
+
+Evaluated across 120 curated real-world IDE prompts spanning **boilerplate, unit tests, refactoring, debugging, and distributed architecture** (`python benchmarks/calibrate_realworld.py --breakdown`):
+
+|  Threshold   | Local Offload | Cloud Route | Accuracy  | Precision (Safe Local) |  Recall   | F1 Score  | Risky Local (FP) | Est. Saved / 100k Reqs |
+| :----------: | :-----------: | :---------: | :-------: | :--------------------: | :-------: | :-------: | :--------------: | :--------------------: |
+|    `0.35`    |     90.8%     |    9.2%     |   60.8%   |         56.9%          |  100.0%   |   72.5%   |        47        |        $109.00         |
+|    `0.50`    |     86.7%     |    13.3%    |   63.3%   |         58.7%          |   98.4%   |   73.5%   |        43        |        $104.00         |
+| **`0.65 ★`** |   **64.2%**   |  **35.8%**  | **72.5%** |       **68.8%**        | **85.5%** | **76.3%** |      **24**      |       **$77.00**       |
+
+> **Calibration Finding:** Raising the default threshold from `0.50` to **`0.65`** boosted real-world accuracy by **+9.2%** (`63.3% → 72.5%`), raised safe local precision by **+10.1%**, and cut risky local false positives by **44%** (`43 → 24`)—routing **92% of boilerplate locally** and **75% of architecture prompts straight to Cloud**.
+
+### 2. Gateway Latency Micro-Benchmarks (MacBook Air M2, 8GB RAM)
+
+| Component                                   | Measured Latency | Notes                                                                          |
+| :------------------------------------------ | :--------------: | :----------------------------------------------------------------------------- |
+| **Cold Embedding (`all-MiniLM-L6-v2`)**     |    `7.68 ms`     | First-pass PyTorch inference                                                   |
+| **LRU-Cached Embedding (in-request reuse)** | **`0.0004 ms`**  | **~20,000x faster** (eliminates redundant encodes across cache/failure checks) |
+| **3-Layer Adaptive Brain Decision**         |  **`1.93 ms`**   | Episodic failure check + offline/online probability blending                   |
+| **Semantic Cache Hit (End-to-End)**         |  **`~150 ms`**   | `$0` API cost, 0 local LLM generation                                          |
+
+### 3. HumanEval Benchmark (164 Tasks)
+
+Evaluated across the complete 164-problem OpenAI HumanEval dataset on Apple Silicon M2 (`qwen2.5-coder:1.5b`):
 
 | Routing Strategy                    | Local Routed ($0 Cost) | Direct Cloud Escalation | Local Pass@1 Accuracy |     Wasted Local Failures     |
 | :---------------------------------- | :--------------------: | :---------------------: | :-------------------: | :---------------------------: |
@@ -89,18 +169,46 @@ Evaluated across the complete 164-problem OpenAI HumanEval dataset running local
   <img src="assets/routing_distribution.png" width="49%" alt="HumanEval Routing Distribution" />
 </p>
 
-### Key Empirical Findings
+- **+16.5% Jump in Local Execution Reliability** (`68.3% → 84.8%`) and **67.3% reduction in wasted local compute**.
 
-- **+16.5% Jump in Local Execution Reliability:** Filtering out high-risk algorithmic prompts raised local Pass@1 accuracy from **68.3% to 84.8%**.
-- **67.3% Reduction in Wasted Local Compute:** Prevented 35 doomed local inference runs by escalating complex tasks directly to the cloud in `<1 ms`.
-- **68.3% Pure Local Offload:** Resolved over two-thirds of coding tasks locally at **$0 API cost**.
+### 4. Polyglot Adaptive Router (276 Tasks, 8 Languages)
 
-### Held-Out Test Set Classifier Metrics (80/20 Stratified Split)
+Hybrid feature matrix (`TF-IDF (1,2)-grams + Categorical Language/Category One-Hot Encoding`) evaluated with stratified 80/20 split across Python, JavaScript/TypeScript, Java, Go, SQL, Rust, and C++:
 
-- **Precision (Local Class):** 76.0%
-- **Recall (Local Retention):** 82.6%
-- **F1-Score:** 79.2%
-- **Accuracy:** 69.7%
+| Metric                       |       Score       | Interpretation                                        |
+| :--------------------------- | :---------------: | :---------------------------------------------------- |
+| **Accuracy**                 |     **78.6%**     | Overall correct routing decisions across unseen tasks |
+| **Precision (Local Class)**  |     **80.5%**     | >80% accuracy when router selects Local SLM           |
+| **Recall (Local Retention)** |     **89.2%**     | Retains ~90% of edge-solvable tasks at $0             |
+| **F1-Score / ROC-AUC**       | **84.6% / 0.829** | Strong discriminative separation of task complexity   |
+| **5-Fold Cross-Validation**  | **76.8% (±3.0%)** | Stable out-of-fold generalization                     |
+
+### 5. Out-of-Distribution Generalization — Google MBPP (50 Tasks)
+
+Evaluated **zero-shot** (no MBPP retraining) on 50 unseen sanitized Google MBPP tasks (`MBPP/11`–`MBPP/102`, cold cache):
+
+| Metric                |        Result        | Observation                                                           |
+| :-------------------- | :------------------: | :-------------------------------------------------------------------- |
+| **Local SLM Offload** | **50 / 50 (100.0%)** | Short utility prompts solved at `$0` API cost                         |
+| **Zero-Shot Pass@1**  | **34 / 50 (68.0%)**  | Matches HumanEval 68.3% baseline (0.3% variance), 0 AST syntax errors |
+
+---
+
+## 🎯 Honest Scope: When to Use & When Not to Use
+
+### ✅ Ideal Use Cases
+
+- **Single-turn code generation & boilerplate** (FastAPI routes, Pydantic models, SQL queries, React hooks, regex helpers).
+- **Unit test generation & local refactoring** where fast, private, zero-cost edge inference shines.
+- **Cost-sensitive developer teams & solo builders** looking to cut frontier LLM API bills by 60–75%.
+- **Offline/local-first prototyping** with automatic cloud fallback when complexity spikes.
+
+### ⚠️ Current Limitations (When Not to Use)
+
+- **Streaming Mode (`stream=True`) Bypasses Post-AST Retry:** To preserve instant Time-to-First-Token (TTFT) in IDEs, streaming requests are routed upfront by the Adaptive Brain rather than buffered for post-generation AST retries (AST validation-gated escalation runs on `stream=False`).
+- **Heavy Multi-Step Agent Tool Loops:** Small 1.5B local models are unreliable on complex JSON tool-calling schemas; payloads containing `tools` or `tool_choice` are automatically pre-routed straight to Cloud.
+- **Execution Sandbox Scope:** Multi-language validation (`JS/TS`, `Go`, `Java`, `Rust`, `C++`, `SQL`) performs fast syntax/structural validation, while isolated unit-test _execution_ sandboxing currently targets Python workloads.
+- **Escalation Latency Overhead:** On non-streaming requests where local AST validation fails and escalates, total latency equals `Local Latency + Validation (<1ms) + Cloud Latency`.
 
 ---
 
@@ -108,202 +216,78 @@ Evaluated across the complete 164-problem OpenAI HumanEval dataset running local
 
 ```text
 autoroute-ai/
+├── .github/workflows/
+│   └── ci.yml                       # GitHub Actions CI (Pytest + Docker build verification)
 ├── assets/
-│   ├── accuracy_comparison.png     # HumanEval Pass@1 baseline vs ML router plot
-│   ├── dashboard.png               # Real-time TOKENTOP-style TUI Observability Dashboard screenshot
-│   └── routing_distribution.png    # Task routing distribution pie chart
+│   ├── accuracy_comparison.png      # HumanEval Pass@1 baseline vs ML router plot
+│   ├── dashboard.png                # Real-time TOKENTOP-style TUI Observability Dashboard
+│   └── routing_distribution.png     # Task routing distribution pie chart
 ├── benchmarks/
-│   ├── loader.py                   # Hugging Face benchmark dataset loader (HumanEval & MBPP)
-│   ├── runner.py                   # Automated HumanEval evaluation & sandbox harness
-│   ├── runner_mbpp.py              # Automated Google MBPP out-of-distribution benchmark runner
-│   └── plot_results.py             # 300 DPI publication chart generator
+│   ├── calibrate_realworld.py       # 120-prompt real-world threshold calibration harness
+│   ├── loader.py                    # Hugging Face dataset loader (HumanEval & MBPP)
+│   ├── plot_results.py              # 300 DPI publication chart generator
+│   ├── runner.py                    # Automated HumanEval evaluation & sandbox harness
+│   └── runner_mbpp.py               # Automated Google MBPP OOD benchmark runner
 ├── cli/
-│   ├── chat.py                     # Interactive terminal chat testing client (`autoroute`)
-│   └── dashboard.py                # Real-time TOKENTOP-style TUI Observability Dashboard (`autoroute top`)
+│   ├── chat.py                      # Interactive terminal chat client (`autoroute chat`)
+│   ├── dashboard.py                 # Live TOKENTOP/Wukong TUI Dashboard (`autoroute top`)
+│   └── doctor.py                    # System diagnostics CLI (`autoroute doctor`)
 ├── data/
-│   ├── generate_polyglot_dataset.py# Synthetic & balanced polyglot benchmark generator
-│   ├── humaneval_baseline.jsonl    # Heuristic baseline execution telemetry (164 tasks)
-│   ├── humaneval_ml_router.jsonl   # ML adaptive router execution telemetry (164 tasks)
-│   ├── mbpp_ml_router.jsonl        # Google MBPP out-of-distribution benchmark telemetry
-│   ├── polyglot_benchmark.jsonl    # Curated multi-language task dataset (JS, Java, Go, Python)
-│   └── semantic_cache.db           # SQLite vector store for persistent semantic caching
-├── logs/
-│   ├── gateway.log                 # Gateway operational and diagnostic log stream
-│   └── gateway_decisions.jsonl     # Structured async JSONL decision telemetry (ROI, latency, AST status)
+│   ├── generate_polyglot_dataset.py # Multi-language synthetic benchmark generator
+│   ├── generate_realworld_eval.py   # 120-prompt real-world IDE evaluation generator
+│   └── realworld_eval.jsonl         # Curated 120-prompt real-world IDE eval dataset
 ├── models/
-│   ├── router.joblib               # Hybrid multimodal ML router (Text TF-IDF + Categorical One-Hot)
-│   └── router_python_v1.joblib     # Preserved v1 baseline model (HumanEval Python-only)
+│   ├── router.joblib                # Hybrid multimodal ML router (TF-IDF + One-Hot LogReg)
+│   └── router_python_v1.joblib      # Preserved v1 Python-only baseline model
 ├── src/autoroute/
+│   ├── cli.py                       # Unified cross-platform CLI entrypoint (`autoroute`)
 │   ├── api/
-│   │   ├── app.py                  # FastAPI gateway, polyglot routing orchestration & fallback logic
-│   │   └── schemas.py              # OpenAI-compatible Pydantic request/response schemas
+│   │   ├── app.py                   # FastAPI gateway, SSE streaming, adaptive routing & fallback
+│   │   └── schemas.py               # OpenAI-compatible Pydantic schemas (incl. tools/multimodal)
 │   ├── cache/
-│   │   └── semantic_cache.py       # In-memory vectorized cosine similarity cache with SQLite persistence
+│   │   └── semantic_cache.py        # LRU-cached embeddings, SQLite WAL cache & failure memory
 │   ├── core/
-│   │   ├── config.py               # Environment-driven Pydantic settings & threshold configs
-│   │   └── logger.py               # Async JSONL decision telemetry & cost-saving analytics
+│   │   ├── config.py                # Unified ENV > .env > autoroute.yaml settings loader
+│   │   └── logger.py                # Async JSONL telemetry with decision reasons & ROI tracking
 │   ├── providers/
-│   │   ├── ollama_client.py        # Async local Ollama client (qwen2.5-coder:1.5b)
-│   │   └── openai_client.py        # Model-agnostic cloud frontier client (OpenAI, Groq, DeepSeek, Gemini)
+│   │   ├── ollama_client.py         # Async local Ollama client (sync + streaming)
+│   │   └── openai_client.py         # Model-agnostic cloud client (sync + SSE streaming)
 │   ├── router/
-│   │   ├── heuristics.py           # Rule-based baseline router (Approach D)
-│   │   ├── ml_router.py            # In-memory hybrid ML probability router (Approach E)
-│   │   └── train.py                # Stratified multimodal training & evaluation pipeline
+│   │   ├── adaptive_brain.py        # 3-Layer Online SGD + Canary Bandit + Failure Memory brain
+│   │   ├── heuristics.py            # Rule-based baseline router (Approach D)
+│   │   ├── ml_router.py             # Offline hybrid ML probability router (Approach E)
+│   │   └── train.py                 # Stratified multimodal training & evaluation pipeline
 │   └── validation/
-│       ├── ast_checker.py          # Python AST syntax & declaration validator
-│       ├── detector.py             # Polyglot language detector & clean code block extractor
-│       ├── polyglot.py             # Universal syntax validator (Python, JS/TS, Go, Java, Rust, SQL)
-│       └── sandbox.py              # Timeout-enforced isolated code execution sandbox
+│       ├── ast_checker.py           # Python AST syntax & declaration validator
+│       ├── detector.py              # Polyglot language detector & code block extractor
+│       ├── polyglot.py              # Universal syntax validator (Python, JS/TS, Go, Java, Rust)
+│       └── sandbox.py               # Timeout-enforced isolated Python execution sandbox
 ├── tests/
-│   ├── test_health.py              # Health check endpoint unit tests
-│   └── test_validation.py          # AST syntax & sandbox verification tests
-├── LICENSE                         # MIT Open Source License
-├── pyproject.toml                  # PEP 621 package metadata, CLI entry points & dependencies
-└── README.md                       # Comprehensive project documentation, benchmarks & architectural guide                     # Comprehensive project documentation & empirical benchmarks
+│   ├── test_adaptive_brain.py       # Unit tests for online SGD learning & failure bypass
+│   ├── test_health.py               # Gateway health endpoint tests
+│   └── test_validation.py           # AST syntax & sandbox execution tests
+├── autoroute.yaml                   # Unified human-readable gateway configuration
+├── Dockerfile                       # Slim CPU-PyTorch production container (805 MB content)
+├── docker-compose.yml               # One-command gateway deployment bridged to host Ollama
+├── LICENSE                          # MIT Open Source License
+├── pyproject.toml                   # PEP 621 package metadata, dependencies & CLI scripts
+└── README.md                        # Project documentation, quickstart & benchmarks
 ```
 
 ---
 
-## 🚀 Quickstart
-
-### 1. Prerequisites
-
-- Python 3.12+
-- Ollama installed and running locally with `qwen2.5-coder:1.5b`:
-  ```bash
-  ollama pull qwen2.5-coder:1.5b
-  ollama serve
-  ```
-
-### 2. Environment Setup
+## 🧪 Running Tests & Benchmarks
 
 ```bash
-# Clone and enter the repository
-git clone https://github.com/nadunmA/autoroute-ai.git
-cd autoroute-ai
+# Run unit & adaptive brain test suite
+pytest -v tests/
 
-# Create virtual environment with Python 3.12
-python3.12 -m venv .venv
-source .venv/bin/activate
+# Run 120-prompt real-world threshold calibration
+python benchmarks/calibrate_realworld.py --breakdown
 
-# Install dependencies in editable mode
-pip install -e ".[dev,benchmarks,ml]"
-```
-
-### 3. Run the Gateway
-
-```bash
-uvicorn autoroute.api.app:app --host 0.0.0.0 --port 8000 --reload
-```
-
-Test the health check endpoint:
-
-```bash
-curl http://localhost:8000/health
-```
-
-Send an OpenAI-compatible chat completion request:
-
-```bash
-curl -X POST http://localhost:8000/v1/chat/completions \
-  -H "Content-Type: application/json" \
-  -d '{
-    "messages": [
-      {
-        "role": "user",
-        "content": "def square_elements(lst: list[int]) -> list[int]:\n    \"\"\"Return a list with squares of each number.\n    >>> square_elements([1, 2, 3])\n    [1, 4, 9]\n    \"\"\""
-      }
-    ]
-  }'
-```
-
-### 4. Interactive Terminal Chat Client
-
-Start the interactive polyglot chat client with real-time routing telemetry:
-
-```bash
-python cli/chat.py
-```
-
-### 5. Real-Time Observability Dashboard (`autoroute-top`)
-
-Launch the live terminal telemetry monitor to track routing ratios, ROI cost savings, cache hit rates, and AST rescue events in real time:
-
-```bash
-autoroute top
-```
-
----
-
-## 🔬 Benchmark Methodology & Training
-
-AutoRoute AI evaluates routing strategies across HumanEval (164 problems):
-
-- **Approach A (`always_cloud`):** Upper bound baseline routing 100% of requests to frontier cloud models.
-- **Approach B (`always_local`):** Lower bound baseline routing 100% of requests to the local SLM (0% cloud calls).
-- **Approach D (`heuristic`):** Handcrafted rule-based baseline (prompt length, keyword complexity patterns).
-- **Approach E (`adaptive`):** Supervised ML classifier (TF-IDF + Logistic Regression) with AST validation-gated escalation.
-
----
-
-### 🌐 Polyglot Adaptive Router Performance (276 Multi-Language Tasks)
-
-Evaluated using a hybrid feature matrix (`TF-IDF (1,2)-grams + Categorical Language/Category One-Hot Encoding`) with stratified 80/20 train/test evaluation across 8 programming languages:
-
-| Metric                       |       Score       | Industry Interpretation                                            |
-| :--------------------------- | :---------------: | :----------------------------------------------------------------- |
-| **Accuracy**                 |     **78.6%**     | Overall correct routing decisions across unseen coding tasks       |
-| **Precision (Local Class)**  |     **80.5%**     | When Router predicts Local SLM, it is correct >80% of the time     |
-| **Recall (Local Retention)** |     **89.2%**     | Successfully retains ~90% of solvable code on-device ($0 API cost) |
-| **F1-Score**                 |     **84.6%**     | Harmonic mean of routing precision and recall                      |
-| **ROC-AUC**                  |     **0.829**     | High discriminative confidence separating simple vs. complex tasks |
-| **5-Fold Cross-Validation**  | **76.8% (±3.0%)** | Stable generalization across out-of-fold partitions                |
-
-> **Validation-Gated Guarantee:** Any false-positive local routing (~19.5% edge cases) is automatically caught by the multi-language Tree-sitter AST validator and escalated to the Cloud tier—ensuring 0% broken syntax reaches the user.
-
-#### Evaluated Language Distribution:
-
-- **Python**: 180 tasks (164 HumanEval execution baseline + 16 systems/web tasks)
-- **JavaScript & TypeScript**: 32 tasks (React hooks, async utilities, DOM)
-- **Java & Spring Boot**: 16 tasks (REST controllers, JPA entities, microservices)
-- **Go (Golang)**: 16 tasks (HTTP handlers, goroutines, concurrency)
-- **SQL, Rust, C++**: 32 tasks (Complex queries, memory management, systems)
-
----
-
-### 🧪 Out-of-Distribution (OOD) Generalization — Google MBPP (50 Tasks)
-
-Evaluated **zero-shot** (no MBPP fine-tuning or retraining) on 50 unseen tasks from the sanitized Google MBPP benchmark (`qwen2.5-coder:1.5b` on MacBook Air M2, cold cache):
-
-| Metric                |        Result        | Observation                                                              |
-| :-------------------- | :------------------: | :----------------------------------------------------------------------- |
-| **Total Evaluated**   |     **50 tasks**     | Unseen single-function Python problems (`MBPP/11`–`MBPP/102`)            |
-| **Local SLM Offload** | **50 / 50 (100.0%)** | Router recognized short utility prompts as edge-solvable (`$0` API cost) |
-| **Zero-Shot Pass@1**  | **34 / 50 (68.0%)**  | Solved over two-thirds of unseen tasks locally with 0 AST syntax errors  |
-| **Cloud Escalation**  |  **0 / 50 (0.0%)**   | Zero unnecessary frontier API calls on basic utility functions           |
-
-> **Domain-Shift Insight:** Because the ML router was trained on multi-line HumanEval docstrings, concise 1-sentence MBPP prompts receive high local confidence scores ($P(\text{Pass}) \ge 0.50$). While this achieves 100% cost savings on standard utilities, niche combinatorial/number-theory prompts (`bell_number`, `is_woodall`) highlight an opportunity to incorporate algorithmic keyword embeddings in future router iterations.
-
-### Re-train the ML Router
-
-```bash
+# Re-train the offline hybrid ML router
 python src/autoroute/router/train.py
 ```
-
-### Run the Automated Benchmark Harness
-
-```bash
-python benchmarks/runner.py
-```
-
----
-
-## ⚠️ Honest Limitations & Scope
-
-- **Syntax vs. Execution Sandbox Scope:** Multi-language validation (`JavaScript`, `TypeScript`, `Java`, `Go`, `Rust`, `C++`, `SQL`) performs structural AST syntax verification via Tree-sitter, whereas full unit-test execution sandboxing currently targets Python workloads.
-- **Synthetic vs. Execution-Verified Polyglot Labels:** While the 164 Python tasks are grounded in empirical HumanEval execution outcomes, the 112 multi-language samples use curated complexity labels; expanding empirical execution benchmarks across all 8 languages is a planned next step.
-- **Escalation Latency Penalty:** When local inference fails AST validation and escalates to the cloud, total latency equals $(\text{Local Latency} + \text{Validation Overhead} + \text{Cloud Latency})$.
-- **Hardware Target:** Benchmarks are calibrated for 8GB Apple Silicon (M2); absolute latencies will vary on discrete GPU servers.
 
 ---
 
@@ -317,6 +301,6 @@ python benchmarks/runner.py
 
 ## 👤 Author
 
-**Nadun Algoda** — Full-Stack Developer
+**Nadun Algoda** — Full-Stack & AI Systems Engineer
 
 [Portfolio](https://nadunalgoda.me) · [GitHub](https://github.com/nadunmA) · [LinkedIn](https://www.linkedin.com/in/nadunal21/)

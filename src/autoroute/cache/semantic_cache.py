@@ -18,6 +18,7 @@ from typing import List, Optional, Tuple
 import numpy as np
 import torch
 from sentence_transformers import SentenceTransformer
+from functools import lru_cache
 
 from autoroute.core.config import settings
 
@@ -47,6 +48,7 @@ class SemanticCache:
         local_model_tag: Optional[str] = None,
         max_cache_entries: int = MAX_CACHE_ENTRIES,
         max_failure_memory: int = MAX_FAILURE_MEMORY,
+
     ):
         self.db_path = db_path or settings.CACHE_DB_PATH
         self.model_name = model_name or settings.CACHE_EMBEDDING_MODEL
@@ -59,6 +61,7 @@ class SemanticCache:
         self.max_cache_entries = max_cache_entries
         self.max_failure_memory = max_failure_memory
         self.enabled = settings.ENABLE_SEMANTIC_CACHE
+        self._encode_cached = lru_cache(maxsize=256)(self._encode_uncached)
 
         self._lock = threading.Lock()
         self._model: Optional[SentenceTransformer] = None
@@ -93,13 +96,16 @@ class SemanticCache:
         if self._model is None:
             self._model = SentenceTransformer(self.model_name)
         return self._model
-
-    def encode_prompt(self, prompt: str) -> np.ndarray:
-        """Encodes a prompt into an L2-normalized float32 vector."""
+    
+    def _encode_uncached(self, prompt: str) -> bytes:
         model = self._get_model()
         with torch.inference_mode():
             vec = model.encode(prompt, convert_to_numpy=True, normalize_embeddings=True)
-        return np.asarray(vec, dtype=np.float32)
+        return np.asarray(vec, dtype=np.float32).tobytes()
+
+    def encode_prompt(self, prompt: str) -> np.ndarray:
+        """Encodes a prompt into an L2-normalized float32 vector (LRU cached)."""
+        return np.frombuffer(self._encode_cached(prompt), dtype=np.float32)
 
     def warmup(self):
         """Pre-warms the embedding model into memory during server startup."""
