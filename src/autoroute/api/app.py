@@ -26,6 +26,9 @@ from autoroute.router.heuristics import route_heuristic
 from autoroute.router.ml_router import route_adaptive
 from autoroute.validation.detector import detect_language, extract_code_by_language
 from autoroute.validation.polyglot import validate_polyglot_syntax
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse, StreamingResponse
 
 
 ollama_client = OllamaClient()
@@ -46,6 +49,35 @@ app = FastAPI(
     version="0.2.0",
     lifespan=lifespan,
 )
+
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(request: Request, exc: RequestValidationError):
+    """Returns clean OpenAI-compatible 422 JSON for malformed payloads."""
+    return JSONResponse(
+        status_code=422,
+        content={
+            "error": {
+                "message": f"Invalid request payload: {exc.errors()[0].get('msg', 'Malformed JSON')}",
+                "type": "invalid_request_error",
+                "code": 422,
+            }
+        },
+    )
+
+
+@app.exception_handler(Exception)
+async def global_exception_handler(request: Request, exc: Exception):
+    """Prevents raw Python tracebacks from leaking to clients on unexpected errors."""
+    return JSONResponse(
+        status_code=500,
+        content={
+            "error": {
+                "message": f"Internal AutoRoute Gateway error: {type(exc).__name__}",
+                "type": "gateway_error",
+                "code": 500,
+            }
+        },
+    )
 
 
 def _extract_text_content(content) -> str:
@@ -288,6 +320,18 @@ async def chat_completions(
                     ):
                         collected_tokens.append(token)
                         yield _format_sse_chunk(cid, ts, used_model, token)
+
+            except Exception as stream_err:
+                err_http = _format_provider_error(stream_err, "Upstream")
+                err_payload = {
+                    "error": {
+                        "message": err_http.detail,
+                        "type": "stream_error",
+                        "code": err_http.status_code,
+                    }
+                }
+                yield f"data: {json.dumps(err_payload)}\n\n"
+
             finally:
                 yield _format_sse_chunk(cid, ts, used_model, "", finish_reason="stop")
                 yield "data: [DONE]\n\n"
