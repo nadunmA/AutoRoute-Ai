@@ -18,16 +18,19 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # Copy packaging specifications
 COPY pyproject.toml README.md ./
 
+# Copy source code, serialized ML models, and CLI
+COPY pyproject.toml README.md ./
+COPY models/ ./models/
+COPY cli/ ./cli/
+
 # Install python dependencies including ML extras (CPU-only PyTorch to keep image small)
 RUN mkdir -p src/autoroute && touch src/autoroute/__init__.py && \
     pip install --no-cache-dir --upgrade pip && \
     pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu && \
     pip install --no-cache-dir .
 
-# Copy source code, serialized ML models, and CLI
+# Copy source code
 COPY src/ ./src/
-COPY models/ ./models/
-COPY cli/ ./cli/
 
 # Create logs and data directories
 RUN mkdir -p /app/logs /app/data
