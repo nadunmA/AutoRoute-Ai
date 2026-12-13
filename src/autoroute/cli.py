@@ -8,7 +8,14 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 
 
 def _run_cli_script(script_name: str) -> int:
+    # Try local repo path first, then installed wheel `cli` package
     script_path = PROJECT_ROOT / "cli" / script_name
+    if not script_path.exists():
+        try:
+            import cli as cli_pkg
+            script_path = Path(cli_pkg.__file__).resolve().parent / script_name
+        except ImportError:
+            pass
     if not script_path.exists():
         print(f"Error: {script_path} not found.", file=sys.stderr)
         return 1

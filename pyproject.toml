@@ -5,8 +5,20 @@ build-backend = "hatchling.build"
 [project]
 name = "autoroute-ai"
 version = "0.2.0"
-description = "Quality-Constrained, Cost-Aware Adaptive Routing Gateway with Validation-Gated Escalation"
+description = "Quality-Constrained, Cost-Aware Adaptive Hybrid LLM Routing Gateway with Validation-Gated Escalation"
 readme = "README.md"
+license = { text = "MIT" }
+authors = [
+    { name = "Nadun Algoda" }
+]
+keywords = ["llm", "router", "ollama", "fastapi", "openai", "semantic-cache", "slm", "ai-gateway"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Software Development :: Libraries :: Application Frameworks",
+]
 requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.115.0",
@@ -22,6 +34,11 @@ dependencies = [
     "pandas>=2.2.0",
 ]
 
+[project.urls]
+Homepage = "https://github.com/nadunmA/AutoRoute-Ai"
+Repository = "https://github.com/nadunmA/AutoRoute-Ai"
+Issues = "https://github.com/nadunmA/AutoRoute-Ai/issues"
+
 [project.optional-dependencies]
 benchmarks = [
     "datasets>=3.0.0",
@@ -31,6 +48,8 @@ dev = [
     "pytest>=8.3.0",
     "pytest-asyncio>=0.24.0",
     "ruff>=0.7.0",
+    "build>=1.2.0",
+    "twine>=5.1.0",
 ]
 
 [project.scripts]
@@ -38,7 +57,10 @@ autoroute = "autoroute.cli:main"
 autoroute-top = "autoroute.cli:top_entry"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/autoroute"]
+packages = ["src/autoroute", "cli"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"models/router.joblib" = "autoroute/models/router.joblib"
 
 [tool.ruff]
 line-length = 100
@@ -46,5 +68,5 @@ target-version = "py312"
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
-testpaths = ["tests"]
 asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
