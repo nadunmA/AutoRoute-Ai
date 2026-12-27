@@ -1,7 +1,11 @@
-"""AutoRoute AI - Real-time TUI Observability Dashboard (TOKENTOP Style).
+"""AutoRoute AI - Real-time TUI Observability Dashboard v0.4.0 (Wukong / TOKENTOP Style).
 
-Monitors gateway routing telemetry, token throughput, cost savings,
-semantic cache hits, and validation health in real time.
+Features:
+- Live Gateway /health & Ollama VRAM (/api/ps) monitoring (2s cached, zero UI stutter)
+- Interactive keyboard controls: [f] Route Filter, [l] Polyglot/Sparkline Toggle, [q] Quit
+- Real-time Unicode Latency Sparklines (last 30 requests)
+- Projected Monthly Enterprise Savings Estimator (@ 100k reqs/mo)
+- Adaptive Brain Generation badge + AST Rescue (↻ ESCALATED) indicators
 """
 
 from datetime import datetime
@@ -10,8 +14,16 @@ from pathlib import Path
 import shutil
 import sys
 import time
-from typing import Dict, List
+from typing import Dict, List, Optional
 import urllib.request
+
+try:
+    import select
+    import termios
+    import tty
+    HAS_TERMIOS = True
+except ImportError:
+    HAS_TERMIOS = False
 
 from rich import box
 from rich.align import Align
@@ -31,13 +43,55 @@ LOG_FILE = PROJECT_ROOT / "logs" / "gateway_decisions.jsonl"
 FRONTIER_COST_PER_PROMPT_TOKEN = 2.50 / 1_000_000
 FRONTIER_COST_PER_COMPLETION_TOKEN = 10.00 / 1_000_000
 
-# Health check cache
+FILTER_MODES = ["ALL", "LOCAL", "CACHE", "CLOUD", "RESCUED"]
+SPARK_CHARS = "▁▂▃▄▅▆▇█"
+
+# Cached live probe states
 _LAST_HEALTH_CHECK_TIME = 0.0
 _IS_GATEWAY_ONLINE = False
+_LAST_VRAM_CHECK_TIME = 0.0
+_OLLAMA_VRAM_LABEL = "Idle"
+
+
+class _NonBlockingKeyboard:
+    """Context manager enabling instant single-key reads without breaking terminal on exit."""
+
+    def __init__(self):
+        self._fd: Optional[int] = None
+        self._old_settings = None
+
+    def __enter__(self):
+        if HAS_TERMIOS and sys.stdin.isatty():
+            try:
+                self._fd = sys.stdin.fileno()
+                self._old_settings = termios.tcgetattr(self._fd)
+                tty.setcbreak(self._fd)
+            except Exception:
+                self._fd = None
+        return self
+
+    def read_key(self, timeout: float = 0.1) -> Optional[str]:
+        if self._fd is None:
+            time.sleep(timeout)
+            return None
+        try:
+            ready, _, _ = select.select([sys.stdin], [], [], timeout)
+            if ready:
+                return sys.stdin.read(1)
+        except Exception:
+            pass
+        return None
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        if self._fd is not None and self._old_settings is not None:
+            try:
+                termios.tcsetattr(self._fd, termios.TCSADRAIN, self._old_settings)
+            except Exception:
+                pass
 
 
 def check_gateway_health() -> bool:
-    """Checks http://localhost:8000/health with a 2-second cache to keep UI responsive."""
+    """Checks http://localhost:8000/health with a 2-second cache."""
     global _LAST_HEALTH_CHECK_TIME, _IS_GATEWAY_ONLINE
     now = time.time()
     if now - _LAST_HEALTH_CHECK_TIME < 2.0:
@@ -55,6 +109,34 @@ def check_gateway_health() -> bool:
         _IS_GATEWAY_ONLINE = False
 
     return _IS_GATEWAY_ONLINE
+
+
+def get_ollama_vram_status() -> str:
+    """Polls Ollama /api/ps (2s cached) to report active model VRAM/Unified Memory usage."""
+    global _LAST_VRAM_CHECK_TIME, _OLLAMA_VRAM_LABEL
+    now = time.time()
+    if now - _LAST_VRAM_CHECK_TIME < 2.0:
+        return _OLLAMA_VRAM_LABEL
+
+    _LAST_VRAM_CHECK_TIME = now
+    try:
+        req = urllib.request.Request(
+            "http://localhost:11434/api/ps",
+            headers={"User-Agent": "AutoRouteTop"},
+        )
+        with urllib.request.urlopen(req, timeout=0.25) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            models = data.get("models", [])
+            if not models:
+                _OLLAMA_VRAM_LABEL = "Idle (0.0 GB)"
+            else:
+                total_bytes = sum(m.get("size_vram") or m.get("size") or 0 for m in models)
+                gb = total_bytes / (1024**3)
+                _OLLAMA_VRAM_LABEL = f"{gb:.2f} GB"
+    except Exception:
+        _OLLAMA_VRAM_LABEL = "Offline"
+
+    return _OLLAMA_VRAM_LABEL
 
 
 def read_telemetry_logs() -> List[Dict]:
@@ -87,8 +169,20 @@ def _request_frontier_cost(record: Dict) -> float:
     )
 
 
+def _classify_record(record: Dict) -> str:
+    route = (record.get("route_chosen") or record.get("route") or "local").lower()
+    is_escalated = bool(record.get("escalated") or "escalat" in route)
+    if is_escalated:
+        return "RESCUED"
+    if "cache" in route:
+        return "CACHE"
+    if "cloud" in route:
+        return "CLOUD"
+    return "LOCAL"
+
+
 def compute_metrics(records: List[Dict]) -> Dict:
-    """Computes routing ratios, realistic cost savings, route-wise latencies, and escalation stats."""
+    """Computes routing ratios, realistic ROI, monthly projection, sparkline series, and languages."""
     total_requests = len(records)
     if total_requests == 0:
         return {
@@ -105,12 +199,15 @@ def compute_metrics(records: List[Dict]) -> Dict:
             "baseline_cloud_cost": 0.0,
             "cost_saved": 0.0,
             "savings_pct": 0.0,
+            "est_monthly_100k": 0.0,
             "avg_latency": 0.0,
             "avg_local_lat": 0.0,
             "avg_cloud_lat": 0.0,
             "avg_cache_lat": 0.0,
+            "recent_latencies": [],
             "valid_ast_pct": 100.0,
             "lang_breakdown": {},
+            "brain_gen": 0,
         }
 
     local_count = 0
@@ -120,7 +217,6 @@ def compute_metrics(records: List[Dict]) -> Dict:
 
     total_tokens = 0
     total_latency = 0.0
-
     local_lat_sum = 0.0
     cloud_lat_sum = 0.0
     cache_lat_sum = 0.0
@@ -131,6 +227,8 @@ def compute_metrics(records: List[Dict]) -> Dict:
 
     ast_valid_count = 0
     lang_counts: Dict[str, int] = {}
+    recent_latencies: List[float] = []
+    brain_gen = 0
 
     for r in records:
         route = (r.get("route_chosen") or r.get("route") or "").lower()
@@ -144,13 +242,14 @@ def compute_metrics(records: List[Dict]) -> Dict:
         comp_tok = r.get("completion_tokens", 0) or 0
         total_tokens += prompt_tok + comp_tok
 
-        latency = (
+        latency = float(
             r.get("total_latency_ms")
             or r.get("latency_ms")
             or r.get("local_latency_ms")
             or 0.0
         )
         total_latency += latency
+        recent_latencies.append(latency)
 
         hypothetical = _request_frontier_cost(r)
         baseline_cloud_cost += hypothetical
@@ -178,8 +277,12 @@ def compute_metrics(records: List[Dict]) -> Dict:
         if val_passed:
             ast_valid_count += 1
 
-        lang = r.get("target_language") or r.get("language") or "python"
+        lang = (r.get("target_language") or r.get("language") or "python").lower()
         lang_counts[lang] = lang_counts.get(lang, 0) + 1
+
+        gen = r.get("brain_generation") or 0
+        if isinstance(gen, int) and gen > brain_gen:
+            brain_gen = gen
 
     local_pct = (local_count / total_requests) * 100
     cloud_pct = (cloud_count / total_requests) * 100
@@ -192,6 +295,7 @@ def compute_metrics(records: List[Dict]) -> Dict:
 
     ast_pct = (ast_valid_count / total_requests) * 100
     savings_pct = (cost_saved / baseline_cloud_cost * 100) if baseline_cloud_cost > 0 else 0.0
+    est_monthly_100k = (cost_saved / total_requests) * 100_000
 
     return {
         "total_requests": total_requests,
@@ -207,24 +311,35 @@ def compute_metrics(records: List[Dict]) -> Dict:
         "baseline_cloud_cost": baseline_cloud_cost,
         "cost_saved": cost_saved,
         "savings_pct": savings_pct,
+        "est_monthly_100k": est_monthly_100k,
         "avg_latency": avg_latency,
         "avg_local_lat": avg_local_lat,
         "avg_cloud_lat": avg_cloud_lat,
         "avg_cache_lat": avg_cache_lat,
+        "recent_latencies": recent_latencies[-30:],
         "valid_ast_pct": ast_pct,
         "lang_breakdown": lang_counts,
+        "brain_gen": brain_gen,
     }
 
 
-def make_header() -> Panel:
-    """Builds a compact Wukong-themed cyberpunk header that fits cleanly within 12 lines."""
+def make_header(brain_gen: int = 0) -> Panel:
+    """Builds the Wukong-themed cyberpunk header with live Gateway & Ollama VRAM status."""
     is_online = check_gateway_health()
+    vram_str = get_ollama_vram_status()
+    vram_color = "bright_cyan" if "GB" in vram_str and "0.0" not in vram_str else "dim white"
 
     if is_online:
-        status_badge = "[bold green]● GATEWAY ONLINE[/bold green] [dim]| http://localhost:8000[/dim] "
+        status_badge = (
+            f"[bold green]● GATEWAY ONLINE[/bold green] [dim]| :8000 |[/dim] "
+            f"[{vram_color}]🧠 Ollama VRAM: {vram_str}[/{vram_color}] "
+        )
         border_col = "gold1"
     else:
-        status_badge = "[bold red]● GATEWAY OFFLINE[/bold red] [bold yellow]| uvicorn not running[/bold yellow] "
+        status_badge = (
+            f"[bold red]● GATEWAY OFFLINE[/bold red] [dim]|[/dim] "
+            f"[{vram_color}]🧠 Ollama VRAM: {vram_str}[/{vram_color}] "
+        )
         border_col = "red"
 
     header_text = Text()
@@ -246,11 +361,11 @@ def make_header() -> Panel:
     header_text.append(" ")
     header_text.append(" ⚡ SEMANTIC CACHE ", style="bold cyan on grey15")
     header_text.append(" ")
-    header_text.append(" 🧠 HYBRID ML ROUTER ", style="bold bright_green on grey15")
+    header_text.append(f" 🧠 BRAIN Gen-{brain_gen} ", style="bold bright_green on grey15")
     header_text.append(" ")
-    header_text.append(" 🛡️ POLYGLOT AST GATE ", style="bold yellow on grey15")
+    header_text.append(" 🛡️ POLYGLOT AST ", style="bold yellow on grey15")
     header_text.append(" ")
-    header_text.append(" v2.0-adaptive ", style="bold black on bright_magenta")
+    header_text.append(" v0.4.0 ", style="bold black on bright_magenta")
 
     return Panel(
         Align.center(header_text),
@@ -265,40 +380,42 @@ def make_header() -> Panel:
 
 
 def make_summary_panel(metrics: Dict) -> Panel:
-    """Top-level quick metrics banner with Route-wise Latency Breakdown."""
+    """Top-level metrics banner with Projected Monthly Enterprise Savings & Route Speed."""
     table = Table.grid(expand=True, padding=(0, 1))
-    table.add_column(ratio=2, no_wrap=True)
+    table.add_column(ratio=3, no_wrap=True)
     table.add_column(ratio=2, no_wrap=True)
     table.add_column(ratio=2, no_wrap=True)
     table.add_column(ratio=2, no_wrap=True)
     table.add_column(ratio=3, no_wrap=True)
 
+    # Cost Saved + Enterprise Monthly Projection
     cost_text = Text(no_wrap=True)
     cost_text.append("TOTAL SAVINGS (ROI)\n", style="bold dim white")
     cost_text.append(f"${metrics['cost_saved']:.4f}", style="bold green")
-    cost_text.append(f" ({metrics['savings_pct']:.1f}%)", style="dim green")
+    cost_text.append(f" ({metrics['savings_pct']:.1f}%)\n", style="dim green")
+    cost_text.append(f"Est.@100k/mo: ~${metrics['est_monthly_100k']:.2f}", style="bold bright_cyan")
 
     req_text = Text(no_wrap=True)
     req_text.append("TOTAL REQUESTS\n", style="bold dim white")
-    req_text.append(f"{metrics['total_requests']:,}", style="bold cyan")
-    req_text.append(f" ({metrics['total_tokens']:,} tok)", style="dim cyan")
+    req_text.append(f"{metrics['total_requests']:,}\n", style="bold cyan")
+    req_text.append(f"{metrics['total_tokens']:,} tokens", style="dim cyan")
 
     offload_text = Text(no_wrap=True)
     offload_text.append("LOCAL OFFLOAD\n", style="bold dim white")
-    offload_text.append(f"{metrics['local_pct']:.1f}%", style="bold bright_green")
-    offload_text.append(f" ({metrics['local_count']} @ $0)", style="dim green")
+    offload_text.append(f"{metrics['local_pct']:.1f}%\n", style="bold bright_green")
+    offload_text.append(f"{metrics['local_count']} reqs @ $0", style="dim green")
 
     cache_text = Text(no_wrap=True)
     cache_text.append("SEMANTIC CACHE\n", style="bold dim white")
-    cache_text.append(f"{metrics['cache_pct']:.1f}%", style="bold magenta")
-    cache_text.append(f" ({metrics['cache_count']} hits)", style="dim magenta")
+    cache_text.append(f"{metrics['cache_pct']:.1f}%\n", style="bold magenta")
+    cache_text.append(f"{metrics['cache_count']} instant hits", style="dim magenta")
 
     latency_text = Text(no_wrap=True)
     latency_text.append("AVG LATENCY · AST\n", style="bold dim white")
     latency_text.append(f"{metrics['avg_latency']:.0f}ms ", style="bold yellow")
-    latency_text.append(f"AST:{metrics['valid_ast_pct']:.0f}% ", style="dim yellow")
+    latency_text.append(f"(AST: {metrics['valid_ast_pct']:.1f}%)\n", style="dim yellow")
     latency_text.append(
-        f"[⚡{metrics['avg_cache_lat']:.0f} 💻{metrics['avg_local_lat']:.0f} ☁️{metrics['avg_cloud_lat']:.0f}]",
+        f"⚡{metrics['avg_cache_lat']:.0f}ms  💻{metrics['avg_local_lat']:.0f}ms  ☁️{metrics['avg_cloud_lat']:.0f}ms",
         style="dim cyan",
     )
 
@@ -316,7 +433,7 @@ def make_routing_bars(metrics: Dict) -> Panel:
     """Routing distribution progress bars including escalation count."""
     table = Table.grid(expand=True, padding=(0, 1))
     table.add_column(ratio=2, no_wrap=True)
-    table.add_column(ratio=5)
+    table.add_column(ratio=4)
     table.add_column(ratio=2, no_wrap=True)
 
     total = max(1, metrics["total_requests"])
@@ -351,8 +468,78 @@ def make_routing_bars(metrics: Dict) -> Panel:
     )
 
 
-def make_activity_table(records: List[Dict], max_rows: int = 15) -> Panel:
-    """Recent live requests table with prompt preview and escalation rescue indicator."""
+def make_sparkline_panel(metrics: Dict) -> Panel:
+    """Real-time Unicode sparkline for the last 30 request latencies."""
+    vals = metrics["recent_latencies"]
+    if not vals:
+        content = Text("Waiting for requests...", style="dim white")
+    else:
+        lo, hi = min(vals), max(vals)
+        span = max(1.0, hi - lo)
+        spark = Text()
+        for v in vals:
+            idx = int(((v - lo) / span) * (len(SPARK_CHARS) - 1))
+            ch = SPARK_CHARS[idx]
+            if v >= 2000:
+                style = "bold red"
+            elif v >= 800:
+                style = "bold yellow"
+            else:
+                style = "bold bright_green"
+            spark.append(ch, style=style)
+
+        content = Text()
+        content.append("Trend (last 30): ", style="dim white")
+        content.append_text(spark)
+        content.append("\n")
+        content.append(
+            f"Min: {lo:.0f}ms  |  Avg: {sum(vals)/len(vals):.0f}ms  |  Peak: {hi:.0f}ms",
+            style="dim cyan",
+        )
+
+    return Panel(
+        Align.center(content, vertical="middle"),
+        title="[bold white]LATENCY SPARKLINE [dim]([l] Langs)[/dim][/bold white]",
+        border_style="yellow",
+        padding=(0, 1),
+    )
+
+
+def make_polyglot_panel(metrics: Dict) -> Panel:
+    """Polyglot Language Breakdown side panel (toggled via [l])."""
+    langs = metrics["lang_breakdown"]
+    total = max(1, metrics["total_requests"])
+    table = Table.grid(expand=True, padding=(0, 1))
+    table.add_column(ratio=2, no_wrap=True)
+    table.add_column(ratio=4)
+    table.add_column(ratio=2, no_wrap=True)
+
+    if not langs:
+        table.add_row(Text("No data", style="dim white"), Text(""), Text(""))
+    else:
+        top_langs = sorted(langs.items(), key=lambda x: x[1], reverse=True)[:3]
+        for lang_name, cnt in top_langs:
+            pct = (cnt / total) * 100
+            table.add_row(
+                Text(lang_name.upper(), style="bold cyan"),
+                ProgressBar(total=total, completed=cnt, complete_style="cyan", finished_style="cyan"),
+                Text(f"{cnt} ({pct:.0f}%)", style="dim cyan"),
+            )
+
+    return Panel(
+        table,
+        title="[bold white]POLYGLOT LANGUAGES [dim]([l] Sparkline)[/dim][/bold white]",
+        border_style="magenta",
+        padding=(0, 1),
+    )
+
+
+def make_activity_table(
+    records: List[Dict],
+    max_rows: int = 15,
+    filter_mode: str = "ALL",
+) -> Panel:
+    """Recent live requests table supporting interactive route filtering."""
     table = Table(expand=True, box=None, header_style="bold dim white", pad_edge=False)
     table.add_column("TIME", style="dim white", width=9)
     table.add_column("ROUTE", width=14)
@@ -362,10 +549,15 @@ def make_activity_table(records: List[Dict], max_rows: int = 15) -> Panel:
     table.add_column("SAVED", justify="right", width=11)
     table.add_column("STATUS", width=13)
 
-    recent = records[-max_rows:][::-1]
+    if filter_mode == "ALL":
+        filtered = records
+    else:
+        filtered = [r for r in records if _classify_record(r) == filter_mode]
+
+    recent = filtered[-max_rows:][::-1]
 
     if not recent:
-        table.add_row("--:--:--", "Waiting...", "-", "No requests logged yet", "-", "-", "-")
+        table.add_row("--:--:--", "No matches", "-", f"No {filter_mode} requests yet", "-", "-", "-")
     else:
         for r in recent:
             timestamp_str = r.get("timestamp", "")
@@ -429,41 +621,60 @@ def make_activity_table(records: List[Dict], max_rows: int = 15) -> Panel:
 
             table.add_row(t_str, route_styled, engine, preview, lat_str, cost_str, status_text)
 
+    filter_badge = "" if filter_mode == "ALL" else f" [bold black on yellow] FILTER: {filter_mode} [/bold black on yellow]"
     return Panel(
         table,
-        title="[bold white]LIVE GATEWAY REQUEST STREAM (Recent Activity)[/bold white]",
+        title=f"[bold white]LIVE GATEWAY REQUEST STREAM ({len(filtered)} shown)[/bold white]{filter_badge}",
         border_style="cyan",
         padding=(0, 1),
     )
 
 
-def generate_dashboard() -> Layout:
-    """Builds the complete dashboard layout dynamically adjusting to terminal height."""
+def generate_dashboard(filter_mode: str = "ALL", show_languages: bool = False) -> Layout:
+    """Builds the full v0.4.0 interactive dashboard layout."""
     records = read_telemetry_logs()
     metrics = compute_metrics(records)
 
     terminal_height = shutil.get_terminal_size().lines
-    max_table_rows = max(5, terminal_height - 27)
+    max_table_rows = max(5, terminal_height - 28)
 
     layout = Layout()
     layout.split_column(
         Layout(name="header", size=12),
         Layout(name="summary", size=6),
-        Layout(name="distribution", size=6),
+        Layout(name="middle", size=6),
         Layout(name="activity", ratio=1),
         Layout(name="footer", size=1),
     )
 
-    layout["header"].update(make_header())
+    layout["middle"].split_row(
+        Layout(name="distribution", ratio=3),
+        Layout(name="side_panel", ratio=2),
+    )
+
+    layout["header"].update(make_header(brain_gen=metrics["brain_gen"]))
     layout["summary"].update(make_summary_panel(metrics))
     layout["distribution"].update(make_routing_bars(metrics))
-    layout["activity"].update(make_activity_table(records, max_rows=max_table_rows))
 
+    if show_languages:
+        layout["side_panel"].update(make_polyglot_panel(metrics))
+    else:
+        layout["side_panel"].update(make_sparkline_panel(metrics))
+
+    layout["activity"].update(
+        make_activity_table(records, max_rows=max_table_rows, filter_mode=filter_mode)
+    )
+
+    side_label = "Sparkline" if show_languages else "Polyglot"
     footer_text = Text.assemble(
-        ("  [Ctrl+C] Exit Dashboard  ", "bold white on blue"),
-        ("  Logs: logs/gateway_decisions.jsonl  ", "dim cyan"),
-        ("  Refresh Rate: 500ms  ", "dim yellow"),
-        (f"  Sessions Loaded: {len(records)}", "dim green"),
+        (" [f] Filter: ", "bold white on blue"),
+        (f"{filter_mode} ", "bold yellow on blue"),
+        ("  ", ""),
+        (f" [l] Show {side_label} ", "bold white on magenta"),
+        ("  ", ""),
+        (" [q] Quit ", "bold white on red"),
+        ("   Logs: logs/gateway_decisions.jsonl  ", "dim cyan"),
+        (f"  Sessions: {len(records)}", "dim green"),
     )
     layout["footer"].update(footer_text)
 
@@ -471,18 +682,46 @@ def generate_dashboard() -> Layout:
 
 
 def main() -> None:
-    """Runs the live terminal dashboard."""
+    """Runs the live interactive terminal dashboard."""
     console = Console()
     console.clear()
 
+    filter_idx = 0
+    show_languages = False
+    last_refresh = 0.0
+
     try:
-        with Live(generate_dashboard(), console=console, screen=True, refresh_per_second=2) as live:
-            while True:
-                time.sleep(0.5)
-                live.update(generate_dashboard())
+        with _NonBlockingKeyboard() as kb:
+            with Live(
+                generate_dashboard(FILTER_MODES[filter_idx], show_languages),
+                console=console,
+                screen=True,
+                refresh_per_second=4,
+            ) as live:
+                while True:
+                    key = kb.read_key(timeout=0.1)
+                    force_update = False
+
+                    if key:
+                        k = key.lower()
+                        if k == "q":
+                            break
+                        elif k == "f":
+                            filter_idx = (filter_idx + 1) % len(FILTER_MODES)
+                            force_update = True
+                        elif k == "l":
+                            show_languages = not show_languages
+                            force_update = True
+
+                    now = time.time()
+                    if force_update or (now - last_refresh >= 0.5):
+                        last_refresh = now
+                        live.update(generate_dashboard(FILTER_MODES[filter_idx], show_languages))
     except KeyboardInterrupt:
+        pass
+    finally:
         console.clear()
-        console.print("[bold green]✔ AutoRoute Top Dashboard closed.[/bold green]")
+        console.print("[bold green]✔ AutoRoute Top Dashboard v0.4.0 closed.[/bold green]")
         sys.exit(0)
 
 
