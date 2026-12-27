@@ -66,6 +66,7 @@ class Settings(BaseSettings):
     OLLAMA_BASE_URL: str = "http://localhost:11434"
     LOCAL_MODEL: str = "qwen2.5-coder:1.5b"
     LOCAL_TIMEOUT_SECONDS: float = 30.0
+    LOCAL_MAX_CONCURRENT: int = 4
 
     # Cloud LLM (Any OpenAI-Compatible Provider: OpenAI, OpenRouter, Groq, Gemini, etc.)
     CLOUD_BASE_URL: str = "https://api.openai.com/v1"
