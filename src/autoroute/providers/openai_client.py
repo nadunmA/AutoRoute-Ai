@@ -142,3 +142,50 @@ class OpenAIClient:
         for tok in mock_tokens:
             await asyncio.sleep(0.05)
             yield tok
+
+    async def chat_stream_raw(
+        self,
+        messages: List[Dict[str, Any]],
+        temperature: float = 0.2,
+        tools: Optional[List[Dict[str, Any]]] = None,
+        tool_choice: Optional[Any] = None,
+    ) -> AsyncIterator[str]:
+        """Passes through raw OpenAI-compatible SSE lines (preserving tool_calls & usage)."""
+        if self.api_key or self.base_url != "https://api.openai.com/v1":
+            url = f"{self.base_url}/chat/completions"
+            headers = {"Content-Type": "application/json"}
+            if self.api_key:
+                headers["Authorization"] = f"Bearer {self.api_key}"
+
+            payload: Dict[str, Any] = {
+                "model": self.model,
+                "messages": messages,
+                "temperature": temperature,
+                "stream": True,
+            }
+            if tools:
+                payload["tools"] = tools
+            if tool_choice is not None:
+                payload["tool_choice"] = tool_choice
+
+            async with httpx.AsyncClient(timeout=self.timeout) as client:
+                async with client.stream("POST", url, headers=headers, json=payload) as response:
+                    response.raise_for_status()
+                    async for line in response.aiter_lines():
+                        if not line:
+                            continue
+                        if line.startswith("data:"):
+                            yield f"{line}\n\n"
+            return
+
+        # Fallback to simulated text stream if no API key
+        async for tok in self.chat_stream(messages, temperature, tools, tool_choice):
+            chunk = {
+                "id": "chatcmpl-mock",
+                "object": "chat.completion.chunk",
+                "created": int(time.time()),
+                "model": f"{self.model}-simulated",
+                "choices": [{"index": 0, "delta": {"content": tok}, "finish_reason": None}],
+            }
+            yield f"data: {json.dumps(chunk)}\n\n"
+        yield "data: [DONE]\n\n"
