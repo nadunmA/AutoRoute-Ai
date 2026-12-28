@@ -46,6 +46,8 @@ class YamlConfigSettingsSource(PydanticBaseSettingsSource):
             "CLOUD_TIMEOUT_SECONDS": cloud.get("timeout_seconds"),
             "ROUTING_STRATEGY": routing.get("strategy"),
             "ROUTER_PROBABILITY_THRESHOLD": routing.get("probability_threshold"),
+            "ENABLE_SHADOW_AUDIT": routing.get("enable_shadow_audit"),
+            "SHADOW_AUDIT_RATE": routing.get("shadow_audit_rate"),
             "ENABLE_SEMANTIC_CACHE": cache.get("enabled"),
             "CACHE_SIMILARITY_THRESHOLD": cache.get("similarity_threshold"),
             "CACHE_EMBEDDING_MODEL": cache.get("embedding_model"),
@@ -94,6 +96,10 @@ class Settings(BaseSettings):
     ENABLE_ONLINE_LEARNING: bool = True
     CANARY_EXPLORATION_RATE: float = 0.10
     FAILURE_SIMILARITY_THRESHOLD: float = 0.85
+
+    # Async Shadow Auditing (Over-Escalation Detection)
+    ENABLE_SHADOW_AUDIT: bool = True
+    SHADOW_AUDIT_RATE: float = 0.10
 
     model_config = SettingsConfigDict(
         env_file=".env",
