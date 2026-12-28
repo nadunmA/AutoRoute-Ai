@@ -44,6 +44,8 @@ class DecisionReason(str, Enum):
     EPISODIC_FAILURE_REFLEX = "episodic_failure_reflex"
     ROUTER_CLOUD_DIRECT = "router_cloud_direct"
     LOCAL_ERROR_FALLBACK = "local_error_fallback"
+    SHADOW_OVER_ESCALATED = "shadow_over_escalated"
+    SHADOW_CONFIRMED_CLOUD = "shadow_confirmed_cloud"
 
 
 class DecisionLog(BaseModel):
@@ -60,6 +62,7 @@ class DecisionLog(BaseModel):
     brain_generation: int = 0
     validation_passed: Optional[bool] = None
     escalated: bool = False
+    over_escalated: Optional[bool] = None
     local_latency_ms: Optional[float] = None
     validation_latency_ms: Optional[float] = None
     total_latency_ms: float
@@ -117,3 +120,37 @@ def log_decision_sync(log_entry: DecisionLog, log_path: Optional[Path] = None) -
 async def log_decision_async(log_entry: DecisionLog, log_path: Optional[Path] = None) -> None:
     """Async-friendly wrapper for FastAPI BackgroundTasks."""
     log_decision_sync(log_entry, log_path=log_path)
+
+
+SHADOW_AUDIT_LOG_PATH = Path("logs") / "shadow_audits.jsonl"
+
+
+class ShadowAuditLog(BaseModel):
+    request_id: str
+    timestamp: str = Field(
+        default_factory=lambda: datetime.now(timezone.utc).isoformat()
+    )
+    prompt_preview: str
+    detected_language: str
+    local_model: str
+    local_ast_valid: bool
+    over_escalated: bool
+    local_latency_ms: float
+    brain_generation_after: int
+    decision_reason: Union[DecisionReason, str]
+
+
+def log_shadow_audit_sync(
+    audit_entry: ShadowAuditLog,
+    log_path: Optional[Path] = None,
+) -> None:
+    """Thread-safely appends a shadow audit entry to logs/shadow_audits.jsonl."""
+    target_path = log_path or SHADOW_AUDIT_LOG_PATH
+    try:
+        target_path.parent.mkdir(parents=True, exist_ok=True)
+        payload = audit_entry.model_dump_json() + "\n"
+        with _LOG_WRITE_LOCK:
+            with open(target_path, "a", encoding="utf-8") as f:
+                f.write(payload)
+    except Exception as exc:
+        logger.warning("Failed to write shadow audit log: %s", exc)

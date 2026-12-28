@@ -20,6 +20,8 @@ cloud:
 routing:
   strategy: "adaptive" # adaptive | heuristic | always_local | always_cloud
   probability_threshold: 0.50
+  enable_shadow_audit: true
+  shadow_audit_rate: 0.10
 
 semantic_cache:
   enabled: true
