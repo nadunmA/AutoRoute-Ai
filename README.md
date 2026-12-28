@@ -1,6 +1,6 @@
 # AutoRoute AI ⚡
 
-![AutoRoute Top TUI Dashboard](assets/dashboard.png)
+![AutoRoute Top TUI Dashboard](assets/dashboard_hd.gif)
 
 > **Quality-Constrained, Cost-Aware Adaptive Hybrid LLM Routing Gateway with Deterministic Validation-Gated Escalation & Continual Online Learning**
 
