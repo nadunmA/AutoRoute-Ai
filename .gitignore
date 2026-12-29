@@ -56,3 +56,6 @@ logs/
 data/humaneval_*.jsonl
 data/mbpp_*.jsonl
 data/polyglot_benchmark.jsonl
+
+# Runtime online-learning state (user-specific)
+models/online_brain.joblib
