@@ -305,4 +305,4 @@ python src/autoroute/router/train.py
 
 **Nadun Algoda** — Full-Stack & AI Systems Engineer
 
-[Portfolio](https://nadunalgoda.me) · [GitHub](https://github.com/nadunmA) · [LinkedIn](https://www.linkedin.com/in/nadunal21/)
+[Portfolio](https://nadunalgoda.com) · [GitHub](https://github.com/nadunmA) · [LinkedIn](https://www.linkedin.com/in/nadunal21/)
