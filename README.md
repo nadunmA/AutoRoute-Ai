@@ -119,6 +119,21 @@ autoroute chat  # Interactive terminal chat client connected to the gateway
 
 ---
 
+## 🖥️ CLI Commands at a Glance
+
+| Command | Purpose |
+| :--- | :--- |
+| `ollama serve` | Start local Ollama runtime (if not already running in the background) |
+| `autoroute doctor` | Verify Ollama connectivity, local model, `.env` API key, and port `8000` |
+| `autoroute serve` | Start the OpenAI-compatible FastAPI gateway (`http://localhost:8000/v1`) |
+| `uvicorn autoroute.api.app:app --reload --port 8000` | Run the gateway in dev mode with live hot-reload |
+| `autoroute top` | Open the live full-screen TUI dashboard (`[f]` filter, `[l]` sparklines/langs, `[q]` quit) |
+| `autoroute chat` | Launch the interactive terminal chat client connected to the gateway |
+| `docker compose up -d` | Start the slim 805 MB CPU-PyTorch gateway container via Docker |
+| `pytest -v tests/` | Run the full unit, polyglot, adaptive brain & shadow audit test suite |
+
+---
+
 ## 🏛️ System Architecture
 
 ```text
