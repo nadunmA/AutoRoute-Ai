@@ -83,7 +83,7 @@ base_url = "http://localhost:8000/v1"
 <details>
 <summary><b>IDE Integration Examples (VS Code Continue & Cline)</b></summary>
 
-**VS Code Continue** (`~/.continue/config.yaml`) — *Chat/Edit mode enables true `$0` Local + Cloud hybrid routing:*
+**VS Code Continue** (`~/.continue/config.yaml`) — _Chat/Edit mode enables true `$0` Local + Cloud hybrid routing:_
 
 ```yaml
 name: AutoRoute AI
@@ -97,11 +97,11 @@ models:
     apiKey: sk-autoroute # Dummy value; gateway reads your real key from .env
 ```
 
-**VS Code Cline** *(Settings → API Configuration):*
+**VS Code Cline** _(Settings → API Configuration):_
 
 - **API Provider:** `OpenAI Compatible`
 - **Base URL:** `http://localhost:8000/v1`
-- **API Key:** `sk-autoroute` *(dummy value)*
+- **API Key:** `sk-autoroute` _(dummy value)_
 - **Model ID:** `autoroute-default`
 
 > Cline attaches `tools` to agent requests; AutoRoute AI uses native `tool_calls` SSE passthrough to route tool payloads directly to Cloud without breaking agent JSON schemas.
@@ -115,11 +115,11 @@ autoroute top   # Full-screen live TUI dashboard (VRAM + sparklines + ROI)
 autoroute chat  # Interactive terminal chat client connected to the gateway
 ```
 
-| Key | Action in `autoroute top` |
-| :-: | :--- |
-| **`f`** | Cycle request filter: `ALL → LOCAL → CACHE → CLOUD → RESCUED` |
+|   Key   | Action in `autoroute top`                                                         |
+| :-----: | :-------------------------------------------------------------------------------- |
+| **`f`** | Cycle request filter: `ALL → LOCAL → CACHE → CLOUD → RESCUED`                     |
 | **`l`** | Toggle between **Unicode Latency Sparklines** and **Polyglot Language Breakdown** |
-| **`q`** | Quit dashboard |
+| **`q`** | Quit dashboard                                                                    |
 
 > The header displays live **Gateway Online/Offline status**, **Ollama VRAM usage** (`/api/ps`), and **Projected `@100k/mo` ROI savings**.
 
@@ -127,16 +127,16 @@ autoroute chat  # Interactive terminal chat client connected to the gateway
 
 ## 🖥️ CLI Commands at a Glance
 
-| Command | Purpose |
-| :--- | :--- |
-| `ollama serve` | Start local Ollama runtime (if not already running in the background) |
-| `autoroute doctor` | Verify Ollama connectivity, local model, `.env` API key, and port `8000` |
-| `autoroute serve` | Start the OpenAI-compatible FastAPI gateway (`http://localhost:8000/v1`) |
-| `uvicorn autoroute.api.app:app --reload --port 8000` | Run the gateway in dev mode with live hot-reload |
-| `autoroute top` | Open the live full-screen TUI dashboard (`[f]` filter, `[l]` sparklines/langs, `[q]` quit) |
-| `autoroute chat` | Launch the interactive terminal chat client connected to the gateway |
-| `docker compose up -d` | Start the slim 805 MB CPU-PyTorch gateway container via Docker |
-| `pytest -v tests/` | Run the full unit, polyglot, adaptive brain & shadow audit test suite |
+| Command                                              | Purpose                                                                                    |
+| :--------------------------------------------------- | :----------------------------------------------------------------------------------------- |
+| `ollama serve`                                       | Start local Ollama runtime (if not already running in the background)                      |
+| `autoroute doctor`                                   | Verify Ollama connectivity, local model, `.env` API key, and port `8000`                   |
+| `autoroute serve`                                    | Start the OpenAI-compatible FastAPI gateway (`http://localhost:8000/v1`)                   |
+| `uvicorn autoroute.api.app:app --reload --port 8000` | Run the gateway in dev mode with live hot-reload                                           |
+| `autoroute top`                                      | Open the live full-screen TUI dashboard (`[f]` filter, `[l]` sparklines/langs, `[q]` quit) |
+| `autoroute chat`                                     | Launch the interactive terminal chat client connected to the gateway                       |
+| `docker compose up -d`                               | Start the slim 805 MB CPU-PyTorch gateway container via Docker                             |
+| `pytest -v tests/`                                   | Run the full unit, polyglot, adaptive brain & shadow audit test suite                      |
 
 ---
 
@@ -187,17 +187,17 @@ Client / IDE / Agent (/v1/chat/completions — stream=True or False)
 
 ## 🛠️ Technology Stack
 
-| Layer                       | Technologies                                                                                                                            |
-| :-------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------- |
-| **Backend & API**           | Python 3.12+, FastAPI, Pydantic v2, Uvicorn, HTTPX, OpenAI SSE Streaming                                                                |
-| **Configuration**           | Unified `autoroute.yaml` + `.env` / ENV precedence (`pydantic-settings`, PyYAML)                                                        |
-| **Local Edge SLM**          | Ollama (`qwen2.5-coder:1.5b` Q4_K_M, Apple Silicon Metal), `asyncio.Semaphore` concurrency pooling (`LOCAL_MAX_CONCURRENT`)             |
-| **Cloud Frontier**          | Model-agnostic OpenAI-compatible client (OpenAI, Groq, DeepSeek, OpenRouter, Gemini) with native `tool_calls` & `usage` SSE passthrough |
-| **ML & Adaptive Brain**     | Scikit-learn (`ColumnTransformer`, `TfidfVectorizer`, `LogisticRegression`, `HashingVectorizer`, `SGDClassifier.partial_fit()`), Async Shadow Auditing, Joblib |
-| **Semantic Cache & Memory** | `SentenceTransformer("all-MiniLM-L6-v2")`, LRU Embedding Cache, SQLite WAL Mode                                                         |
-| **Validation & Sandbox**    | Python `ast`, Node.js `--check`, Delimiter Balance Checker, Isolated Subprocess/Docker Sandbox                                          |
+| Layer                       | Technologies                                                                                                                                                        |
+| :-------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Backend & API**           | Python 3.12+, FastAPI, Pydantic v2, Uvicorn, HTTPX, OpenAI SSE Streaming                                                                                            |
+| **Configuration**           | Unified `autoroute.yaml` + `.env` / ENV precedence (`pydantic-settings`, PyYAML)                                                                                    |
+| **Local Edge SLM**          | Ollama (`qwen2.5-coder:1.5b` Q4_K_M, Apple Silicon Metal), `asyncio.Semaphore` concurrency pooling (`LOCAL_MAX_CONCURRENT`)                                         |
+| **Cloud Frontier**          | Model-agnostic OpenAI-compatible client (OpenAI, Groq, DeepSeek, OpenRouter, Gemini) with native `tool_calls` & `usage` SSE passthrough                             |
+| **ML & Adaptive Brain**     | Scikit-learn (`ColumnTransformer`, `TfidfVectorizer`, `LogisticRegression`, `HashingVectorizer`, `SGDClassifier.partial_fit()`), Async Shadow Auditing, Joblib      |
+| **Semantic Cache & Memory** | `SentenceTransformer("all-MiniLM-L6-v2")`, LRU Embedding Cache, SQLite WAL Mode                                                                                     |
+| **Validation & Sandbox**    | Python `ast`, Node.js `--check`, Delimiter Balance Checker, Isolated Subprocess/Docker Sandbox                                                                      |
 | **CLI & Observability**     | Rich Full-Screen TUI (`autoroute top`: `[f]`/`[l]` controls, latency sparklines, Ollama VRAM monitor), `autoroute doctor`, Async JSONL Logs (`shadow_audits.jsonl`) |
-| **Infra & Testing**         | Docker (805 MB CPU-PyTorch slim image), Docker Compose, Pytest, GitHub Actions CI                                                       |
+| **Infra & Testing**         | Docker (805 MB CPU-PyTorch slim image), Docker Compose, Pytest, GitHub Actions CI                                                                                   |
 
 ---
 
@@ -374,6 +374,6 @@ python src/autoroute/router/train.py
 
 ## 👤 Author
 
-**Nadun Algoda** — Full-Stack & AI Systems Engineer
+**Nadun Algoda** - Full-Stack Developer
 
-[Portfolio](https://nadunalgoda.com) · [GitHub](https://github.com/nadunmA) · [LinkedIn](https://www.linkedin.com/in/nadunal21/)
+[Portfolio](https://nadunalgoda.com) · [GitHub](https://github.com/nadunmA) · [LinkedIn](https://www.linkedin.com/in/nadun-algoda)
