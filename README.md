@@ -6,14 +6,20 @@
 
 > **Quality-Constrained, Cost-Aware Adaptive Hybrid LLM Routing Gateway with Deterministic Validation-Gated Escalation & Continual Online Learning**
 
-[![CI Pipeline](https://github.com/nadunmA/AutoRoute-Ai/actions/workflows/ci.yml/badge.svg)](https://github.com/nadunmA/AutoRoute-Ai/actions/workflows/ci.yml)
-[![Snyk Code](https://img.shields.io/badge/Snyk%20Code-0%20issues-brightgreen?logo=snyk)](https://github.com/nadunmA/AutoRoute-Ai)
-[![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
-[![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
-[![Scikit-Learn](https://img.shields.io/badge/Scikit--Learn-F7931E?logo=scikitlearn&logoColor=white)](https://scikit-learn.org/)
-[![Ollama](https://img.shields.io/badge/Local_SLM-Qwen2.5--Coder--1.5B-000000)](https://ollama.com/)
-[![Docker](https://img.shields.io/badge/Docker-805MB_Slim-2496ED?logo=docker&logoColor=white)](Dockerfile)
-[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+<p align="center">
+  <a href="https://github.com/nadunmA/AutoRoute-Ai/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/nadunmA/AutoRoute-Ai/ci.yml?branch=main&style=for-the-badge&logo=githubactions&logoColor=white&label=CI&labelColor=161b22" alt="CI Pipeline" /></a>
+  <a href="https://github.com/nadunmA/AutoRoute-Ai/releases"><img src="https://img.shields.io/github/v/release/nadunmA/AutoRoute-Ai?style=for-the-badge&logo=github&logoColor=white&label=Release&labelColor=161b22&color=2ea043" alt="Latest Release" /></a>
+  <a href="https://github.com/nadunmA/AutoRoute-Ai"><img src="https://img.shields.io/badge/Snyk%20Code-0%20issues-2ea043?style=for-the-badge&logo=snyk&logoColor=white&labelColor=161b22" alt="Snyk Code" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-388bfd?style=for-the-badge&labelColor=161b22" alt="License: MIT" /></a>
+</p>
+
+<p align="center">
+  <a href="https://www.python.org/"><img src="https://img.shields.io/badge/Python-3.12%2B-3776AB?style=for-the-badge&logo=python&logoColor=white&labelColor=161b22" alt="Python 3.12+" /></a>
+  <a href="https://fastapi.tiangolo.com/"><img src="https://img.shields.io/badge/FastAPI-009688?style=for-the-badge&logo=fastapi&logoColor=white" alt="FastAPI" /></a>
+  <a href="https://scikit-learn.org/"><img src="https://img.shields.io/badge/Scikit--Learn-F7931E?style=for-the-badge&logo=scikitlearn&logoColor=white" alt="Scikit-Learn" /></a>
+  <a href="https://ollama.com/"><img src="https://img.shields.io/badge/Ollama-Qwen2.5--1.5B-6e40c9?style=for-the-badge&logo=ollama&logoColor=white&labelColor=161b22" alt="Ollama Qwen2.5-1.5B" /></a>
+  <a href="Dockerfile"><img src="https://img.shields.io/badge/Docker-805MB_Slim-2496ED?style=for-the-badge&logo=docker&logoColor=white&labelColor=161b22" alt="Docker 805MB Slim" /></a>
+</p>
 
 **AutoRoute AI** is an OpenAI-compatible local-to-cloud API gateway built to cut LLM coding costs without sacrificing code quality. Instead of sending every prompt to expensive frontier APIs, AutoRoute AI combines a **vector semantic cache**, a **3-layer adaptive ML router**, and a **<1 ms deterministic syntax/AST validation gate** to offload routine coding tasks to a local Small Language Model (SLM) on consumer hardware (Apple Silicon via Ollama) at **$0 API cost**—while transparently escalating complex or invalid outputs to any OpenAI-compatible Cloud Frontier provider (OpenAI, Groq, DeepSeek, OpenRouter, or Gemini).
 
