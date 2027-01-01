@@ -27,7 +27,7 @@ else:
     print(f"⚠️ [ML Router] Model not found at {MODEL_PATH}. Fallback to heuristics.")
 
 
-def route_adaptive(prompt: str, threshold: float = 0.55) -> Tuple[str, float, str]:
+def route_adaptive(prompt: str, threshold: float = 0.65) -> Tuple[str, float, str]:
     """Evaluates prompt using the trained ML model.
     Returns:
         target_route: 'local' | 'cloud'

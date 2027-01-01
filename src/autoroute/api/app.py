@@ -32,7 +32,7 @@ from autoroute.core.logger import (
     log_shadow_audit_sync,
 )
 from autoroute.providers.ollama_client import OllamaClient
-from autoroute.providers.openai_client import OpenAIClient
+from autoroute.providers.openai_client import CloudConfigurationError, OpenAIClient
 from autoroute.router.adaptive_brain import adaptive_brain
 from autoroute.router.heuristics import route_heuristic
 from autoroute.validation.detector import detect_language, extract_code_by_language
@@ -108,6 +108,8 @@ def _extract_text_content(content) -> str:
 
 def _format_provider_error(err: Exception, provider_name: str = "Cloud") -> HTTPException:
     """Translates upstream provider exceptions into actionable HTTP responses."""
+    if isinstance(err, CloudConfigurationError):
+        return HTTPException(status_code=401, detail=str(err))
     if isinstance(err, httpx.TimeoutException):
         return HTTPException(
             status_code=504,
@@ -260,10 +262,11 @@ async def chat_completions(
         for m in request.messages
     ]
     cloud_messages_payload = [m.model_dump(exclude_none=True) for m in request.messages]
+    cache_context_hash = SemanticCache.compute_context_hash(messages_payload)
 
-    # Step 0: Check Semantic Cache (Sub-5ms evaluation, bypass if tools are requested)
+    # Step 0: Check Semantic Cache (Sub-5ms evaluation, scoped by system/history context, bypass if tools requested)
     if settings.ENABLE_SEMANTIC_CACHE and not request.tools:
-        cached_entry = semantic_cache.get(user_prompt)
+        cached_entry = semantic_cache.get(user_prompt, context_hash=cache_context_hash)
         if cached_entry:
             total_latency_ms = (time.perf_counter() - start_total) * 1000.0
             saved_tokens = cached_entry.tokens_saved or 150
@@ -518,6 +521,11 @@ async def chat_completions(
                 prompt_tokens = cloud_res["prompt_tokens"]
                 completion_tokens = cloud_res["completion_tokens"]
             except Exception as cloud_err:
+                if isinstance(cloud_err, CloudConfigurationError):
+                    raise HTTPException(
+                        status_code=401,
+                        detail=f"Local SLM failed ({local_err}) and {cloud_err}",
+                    )
                 raise HTTPException(
                     status_code=500,
                     detail=f"Both local SLM and cloud escalation failed: {str(local_err)} | {str(cloud_err)}",
@@ -601,6 +609,8 @@ async def chat_completions(
             final_content,
             final_model,
             completion_tokens,
+            None,
+            cache_context_hash,
         )
 
     return ChatCompletionResponse(

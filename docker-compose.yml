@@ -10,10 +10,11 @@ services:
     environment:
       # Connects to host machine's Ollama instance seamlessly
       - OLLAMA_BASE_URL=http://host.docker.internal:11434
-      - LOCAL_SLM_MODEL=qwen2.5-coder:1.5b
+      - LOCAL_MODEL=qwen2.5-coder:1.5b
       - CLOUD_MODEL=gpt-4o-mini
-      - LOG_LEVEL=INFO
+      - ROUTER_PROBABILITY_THRESHOLD=0.65
     volumes:
+      - ./autoroute.yaml:/app/autoroute.yaml:ro
       - ./logs:/app/logs
       - ./data:/app/data
       - ./models:/app/models
