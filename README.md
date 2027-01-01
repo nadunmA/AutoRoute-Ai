@@ -45,7 +45,7 @@ ollama pull qwen2.5-coder:1.5b
 autoroute doctor
 ```
 
-> Configure models, thresholds, and providers in `autoroute.yaml`. Add `OPENAI_API_KEY=sk-...` to `.env` for live cloud escalation (or run without a key using the built-in `$0` simulated cloud fallback).
+> Configure models, thresholds, and providers in `autoroute.yaml`. Add `OPENAI_API_KEY=sk-...` to `.env` for live cloud escalation (or set `ENABLE_MOCK_CLOUD=true` in `.env` for explicit offline mock testing).
 
 ```dotenv
 # Example .env — OpenRouter (or swap CLOUD_BASE_URL for OpenAI / Groq / DeepSeek)
@@ -224,9 +224,19 @@ Evaluated across 120 curated real-world IDE prompts spanning **boilerplate, unit
 | **3-Layer Adaptive Brain Decision**         |  **`1.93 ms`**   | Episodic failure check + offline/online probability blending                   |
 | **Semantic Cache Hit (End-to-End)**         |  **`~150 ms`**   | `$0` API cost, 0 local LLM generation                                          |
 
-### 3. HumanEval Benchmark (164 Tasks)
+### 3. HumanEval Benchmark (Leak-Free Held-Out Split & Baseline)
 
-Evaluated across the complete 164-problem OpenAI HumanEval dataset on Apple Silicon M2 (`qwen2.5-coder:1.5b`):
+Evaluated strictly on the **32 unseen held-out HumanEval tasks** excluded from `models/router.joblib` training (`python benchmarks/runner.py --split heldout`, calibrated `threshold = 0.65` on Apple Silicon M2 with `qwen2.5-coder:1.5b`):
+
+| Routing Strategy (`n = 32` Unseen Held-Out) | Local Routed ($0 Cost) | Cloud Routed | Local Pass@1 Accuracy | Wasted Local Failures | Overall Pass@1 |
+| :------------------------------------------ | :--------------------: | :----------: | :-------------------: | :-------------------: | :------------: |
+| **Local Baseline (Same 32 Tasks)**          |    32 / 32 (100.0%)    |      0       |   23 / 32 (71.9%)     |  9 failed local runs  |     71.9%      |
+| **AutoRoute AI (`threshold=0.65`)**         |  **13 / 32 (40.6%)**   | **19 (59.4%)** | **12 / 13 (92.3%)** | **Only 1 failed run** |   **81.2%**    |
+
+- **+20.4% Jump in Unseen Local Execution Reliability** (`71.9% → 92.3%`) with **88.9% fewer wasted local failures** (`9 → 1`) and **zero train/test leakage**.
+
+<details>
+<summary><b>Historical Full-Set Run (164 Tasks @ v0.2.0 Threshold 0.50 — includes ~80% training split)</b></summary>
 
 | Routing Strategy                    | Local Routed ($0 Cost) | Direct Cloud Escalation | Local Pass@1 Accuracy |     Wasted Local Failures     |
 | :---------------------------------- | :--------------------: | :---------------------: | :-------------------: | :---------------------------: |
@@ -238,7 +248,7 @@ Evaluated across the complete 164-problem OpenAI HumanEval dataset on Apple Sili
   <img src="assets/routing_distribution.png" width="49%" alt="HumanEval Routing Distribution" />
 </p>
 
-- **+16.5% Jump in Local Execution Reliability** (`68.3% → 84.8%`) and **67.3% reduction in wasted local compute**.
+</details>
 
 ### 4. Polyglot Adaptive Router (276 Tasks, 8 Languages)
 

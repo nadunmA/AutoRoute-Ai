@@ -6,19 +6,36 @@ import httpx
 from autoroute.core.config import settings
 
 
+class CloudConfigurationError(RuntimeError):
+    """Raised when Cloud API credentials are missing and mock fallback is disabled."""
+
+
 class OpenAIClient:
-    """Async client to communicate with OpenAI frontier models or simulate cloud responses."""
+    """Async client to communicate with OpenAI frontier models or explicit mock fallback."""
 
     def __init__(
         self,
         api_key: Optional[str] = None,
         model: Optional[str] = None,
         base_url: Optional[str] = None,
+        enable_mock: Optional[bool] = None,
     ):
-        self.api_key = api_key or settings.OPENAI_API_KEY
+        self.api_key = api_key if api_key is not None else settings.OPENAI_API_KEY
         self.model = model or settings.CLOUD_MODEL
         self.timeout = settings.CLOUD_TIMEOUT_SECONDS
         self.base_url = (base_url or settings.CLOUD_BASE_URL).rstrip("/")
+        self.enable_mock = settings.ENABLE_MOCK_CLOUD if enable_mock is None else enable_mock
+
+    def _use_live_api(self) -> bool:
+        """Returns True if live Cloud credentials/custom endpoint exist; raises if unconfigured and mock is disabled."""
+        if self.api_key or self.base_url != "https://api.openai.com/v1":
+            return True
+        if self.enable_mock:
+            return False
+        raise CloudConfigurationError(
+            "Cloud API key missing: set OPENAI_API_KEY in .env, configure a custom CLOUD_BASE_URL, "
+            "or set ENABLE_MOCK_CLOUD=true for offline simulated testing."
+        )
 
     async def chat(
         self,
@@ -27,8 +44,8 @@ class OpenAIClient:
         tools: Optional[List[Dict[str, Any]]] = None,
         tool_choice: Optional[Any] = None,
     ) -> Dict:
-        """Sends a chat completion request to real OpenAI API, or triggers mock if key is missing."""
-        if self.api_key or self.base_url != "https://api.openai.com/v1":
+        """Sends a chat completion request to real OpenAI API, or triggers mock only if explicitly enabled."""
+        if self._use_live_api():
             url = f"{self.base_url}/chat/completions"
             headers = {"Content-Type": "application/json"}
             if self.api_key:
@@ -94,8 +111,8 @@ class OpenAIClient:
         tools: Optional[List[Dict[str, Any]]] = None,
         tool_choice: Optional[Any] = None,
     ) -> AsyncIterator[str]:
-        """Streams token chunks from OpenAI-compatible Cloud API (or simulated fallback)."""
-        if self.api_key or self.base_url != "https://api.openai.com/v1":
+        """Streams token chunks from OpenAI-compatible Cloud API (or explicit mock fallback)."""
+        if self._use_live_api():
             url = f"{self.base_url}/chat/completions"
             headers = {"Content-Type": "application/json"}
             if self.api_key:
@@ -151,7 +168,7 @@ class OpenAIClient:
         tool_choice: Optional[Any] = None,
     ) -> AsyncIterator[str]:
         """Passes through raw OpenAI-compatible SSE lines (preserving tool_calls & usage)."""
-        if self.api_key or self.base_url != "https://api.openai.com/v1":
+        if self._use_live_api():
             url = f"{self.base_url}/chat/completions"
             headers = {"Content-Type": "application/json"}
             if self.api_key:

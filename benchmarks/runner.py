@@ -3,7 +3,10 @@ Executes standard benchmark datasets (HumanEval / MBPP) against the gateway
 and validates generated solutions using the isolated sandbox.
 """
 
+import argparse
+import asyncio
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -11,14 +14,14 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
-import asyncio
-import re
 import httpx
 from autoroute.validation.sandbox import execute_in_sandbox
 from benchmarks.loader import load_humaneval_dataset
 
 GATEWAY_URL = "http://localhost:8000/v1/chat/completions"
-OUTPUT_FILE = ROOT_DIR / "data" / "humaneval_ml_router.jsonl"
+HELDOUT_IDS_FILE = ROOT_DIR / "models" / "humaneval_heldout_ids.json"
+HELDOUT_OUTPUT_FILE = ROOT_DIR / "data" / "humaneval_ml_router_heldout.jsonl"
+ALL_OUTPUT_FILE = ROOT_DIR / "data" / "humaneval_ml_router.jsonl"
 
 
 def extract_python_code(content: str) -> str:
@@ -74,9 +77,13 @@ async def evaluate_problem(problem: dict) -> dict:
         use_docker=False,
     )
 
-    status = "PASSED ✅" if sandbox_res.passed else "FAILED ❌"
+    passed = bool(sandbox_res.passed)
+    route_chosen = telemetry.get("route_chosen", "unknown")
+    escalated = bool(telemetry.get("escalated", False))
+    total_time_ms = float(telemetry.get("total_latency_ms") or 0.0)
+    sandbox_status = "PASS" if passed else "FAIL"
 
-    # 2. Separate Semantic Cache hits from actual Cloud escalations
+    # Separate Semantic Cache hits from actual Cloud escalations
     status_icon = "✅ PASS" if passed else "❌ FAIL"
     if route_chosen == "cache":
         route_icon = "⚡ CACHE"
@@ -89,30 +96,44 @@ async def evaluate_problem(problem: dict) -> dict:
         "task_id": task_id,
         "entry_point": entry_point,
         "prompt": prompt,
-        "passed": sandbox_res.passed,
-        "route_chosen": telemetry.get("route_chosen"),
-        "escalated": telemetry.get("escalated"),
-        "total_latency_ms": telemetry.get("total_latency_ms"),
+        "passed": passed,
+        "route_chosen": route_chosen,
+        "escalated": escalated,
+        "total_latency_ms": total_time_ms,
         "sandbox_duration_ms": sandbox_res.duration_ms,
-        "error": sandbox_res.stderr.strip().splitlines()[-1] if (not sandbox_res.passed and sandbox_res.stderr.strip()) else None,
+        "error": sandbox_res.stderr.strip().splitlines()[-1] if (not passed and sandbox_res.stderr.strip()) else None,
     }
 
     print(f"   -> Result: {status_icon} | Route: {route_icon} | Latency: {total_time_ms:.1f}ms | Sandbox: {sandbox_status}")
     return result
 
 
-async def main():
+async def main(split: str = "heldout", limit: int = 164):
     print("=" * 60)
-    print("🚀 AutoRoute AI - HumanEval Benchmark Pipeline")
+    print(f"🚀 AutoRoute AI - HumanEval Benchmark Pipeline (split={split})")
     print("=" * 60)
 
-    dataset = load_humaneval_dataset(limit=164)
+    dataset = load_humaneval_dataset(limit=limit)
+
+    if split == "heldout":
+        if not HELDOUT_IDS_FILE.exists():
+            raise FileNotFoundError(
+                f"{HELDOUT_IDS_FILE} not found. Run `python src/autoroute/router/train.py` "
+                "first to generate held-out test task IDs without train/test leakage."
+            )
+        heldout_ids = set(json.loads(HELDOUT_IDS_FILE.read_text(encoding="utf-8")).get("heldout_task_ids", []))
+        dataset = [p for p in dataset if p["task_id"] in heldout_ids]
+        output_file = HELDOUT_OUTPUT_FILE
+    else:
+        print("⚠️  [Warning] split='all' includes tasks used to train models/router.joblib (in-sample leakage).")
+        output_file = ALL_OUTPUT_FILE
+
     print(f"Loaded {len(dataset)} problem(s). Starting execution...")
 
-    OUTPUT_FILE.parent.mkdir(parents=True, exist_ok=True)
+    output_file.parent.mkdir(parents=True, exist_ok=True)
     results = []
 
-    with open(OUTPUT_FILE, "w", encoding="utf-8") as f:
+    with open(output_file, "w", encoding="utf-8") as f:
         for problem in dataset:
             res = await evaluate_problem(problem)
             results.append(res)
@@ -122,19 +143,33 @@ async def main():
     print("\n" + "=" * 60)
     print("📊 BENCHMARK SUMMARY")
     print("=" * 60)
+    if not results:
+        print("No matching benchmark tasks evaluated.\n")
+        return
+
     passed_count = sum(1 for r in results if r["passed"])
     local_results = [r for r in results if r["route_chosen"] == "local"]
     local_passed = sum(1 for r in local_results if r["passed"])
     cloud_count = len(results) - len(local_results)
 
+    print(f"Split              : {split}")
     print(f"Total Tasks        : {len(results)}")
     print(f"Local Routed       : {len(local_results)}/{len(results)} ({(len(local_results)/len(results))*100:.1f}%)")
     print(f"Cloud Escalated    : {cloud_count}/{len(results)} ({(cloud_count/len(results))*100:.1f}%)")
     if local_results:
         print(f"Local Pass@1 Rate  : {local_passed}/{len(local_results)} ({(local_passed/len(local_results))*100:.1f}%) [Baseline was 68.3%]")
     print(f"Overall Passed     : {passed_count}/{len(results)} ({(passed_count/len(results))*100:.1f}%)")
-    print(f"Saved dataset to   : {OUTPUT_FILE}\n")
+    print(f"Saved dataset to   : {output_file}\n")
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    parser = argparse.ArgumentParser(description="Run HumanEval benchmark against AutoRoute AI gateway.")
+    parser.add_argument(
+        "--split",
+        choices=["heldout", "all"],
+        default="heldout",
+        help="Evaluate strictly on held-out test split (default, leak-free) or all 164 tasks.",
+    )
+    parser.add_argument("--limit", type=int, default=164, help="Max tasks to load from HumanEval before filtering.")
+    args = parser.parse_args()
+    asyncio.run(main(split=args.split, limit=args.limit))

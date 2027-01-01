@@ -7,13 +7,15 @@
 - Supports single-pass embedding vector reuse to avoid double CPU inference.
 """
 
+import hashlib
+import json
 import logging
 import os
 import sqlite3
 import threading
 import time
 from dataclasses import dataclass
-from typing import List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 import torch
@@ -68,6 +70,7 @@ class SemanticCache:
 
         # Semantic response cache (in-memory index)
         self.prompts: List[str] = []
+        self.context_hashes: List[str] = []
         self.embeddings: Optional[np.ndarray] = None
         self.responses: List[str] = []
         self.models: List[str] = []
@@ -112,6 +115,26 @@ class SemanticCache:
         if self.enabled:
             self.encode_prompt("warmup")
 
+    @staticmethod
+    def compute_context_hash(messages: List[Dict[str, Any]]) -> str:
+        """Computes a stable hash of system/history context outside the final user turn."""
+        last_user_idx = -1
+        for idx in range(len(messages) - 1, -1, -1):
+            if messages[idx].get("role") == "user":
+                last_user_idx = idx
+                break
+
+        context_messages = [
+            {"role": m.get("role", ""), "content": str(m.get("content", ""))}
+            for idx, m in enumerate(messages)
+            if idx != last_user_idx
+        ]
+        if not context_messages:
+            return "default"
+
+        serialized = json.dumps(context_messages, sort_keys=True, ensure_ascii=False)
+        return hashlib.sha256(serialized.encode("utf-8")).hexdigest()[:16]
+
     def _init_db(self):
         with self._connect() as conn:
             conn.execute(
@@ -119,6 +142,7 @@ class SemanticCache:
                 CREATE TABLE IF NOT EXISTS semantic_cache (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     prompt TEXT NOT NULL,
+                    context_hash TEXT NOT NULL DEFAULT 'default',
                     embedding BLOB NOT NULL,
                     response_content TEXT NOT NULL,
                     model_used TEXT NOT NULL,
@@ -128,6 +152,14 @@ class SemanticCache:
                 );
                 """
             )
+            cache_cols = {
+                row[1]
+                for row in conn.execute("PRAGMA table_info(semantic_cache);").fetchall()
+            }
+            if "context_hash" not in cache_cols:
+                conn.execute(
+                    "ALTER TABLE semantic_cache ADD COLUMN context_hash TEXT NOT NULL DEFAULT 'default';"
+                )
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS failure_patterns (
@@ -163,7 +195,7 @@ class SemanticCache:
         with self._connect() as conn:
             rows = conn.execute(
                 """
-                SELECT prompt, embedding, response_content, model_used, tokens_saved
+                SELECT prompt, embedding, response_content, model_used, tokens_saved, context_hash
                 FROM semantic_cache
                 ORDER BY id DESC
                 LIMIT ?
@@ -175,8 +207,9 @@ class SemanticCache:
             return
 
         vec_list = []
-        for prompt, emb_bytes, response, model, tokens in reversed(rows):
+        for prompt, emb_bytes, response, model, tokens, ctx_hash in reversed(rows):
             self.prompts.append(prompt)
+            self.context_hashes.append(ctx_hash or "default")
             self.responses.append(response)
             self.models.append(model)
             self.tokens_saved.append(tokens)
@@ -214,18 +247,26 @@ class SemanticCache:
             self.failure_embeddings = np.vstack(vec_list)
 
     def get(
-        self, prompt: str, query_vec: Optional[np.ndarray] = None
+        self,
+        prompt: str,
+        query_vec: Optional[np.ndarray] = None,
+        context_hash: str = "default",
     ) -> Optional[CachedResult]:
-        """Checks if a semantically equivalent verified prompt exists in the cache."""
+        """Checks if a semantically equivalent verified prompt exists in the cache for the same context."""
         if not self.enabled or self.embeddings is None or len(self.prompts) == 0:
             return None
 
         q_vec = query_vec if query_vec is not None else self.encode_prompt(prompt)
 
         with self._lock:
+            mask = np.array([ch == context_hash for ch in self.context_hashes], dtype=bool)
+            if not np.any(mask):
+                return None
+
             similarities = np.dot(self.embeddings, q_vec)
-            best_idx = int(np.argmax(similarities))
-            best_score = float(similarities[best_idx])
+            masked_sims = np.where(mask, similarities, -1.0)
+            best_idx = int(np.argmax(masked_sims))
+            best_score = float(masked_sims[best_idx])
             if best_score < self.threshold:
                 return None
 
@@ -238,7 +279,7 @@ class SemanticCache:
                 tokens_saved=self.tokens_saved[best_idx],
             )
 
-        self._increment_hit(matched_prompt)
+        self._increment_hit(matched_prompt, context_hash)
         return result
 
     def set(
@@ -248,6 +289,7 @@ class SemanticCache:
         model_used: str,
         tokens_saved: int = 0,
         query_vec: Optional[np.ndarray] = None,
+        context_hash: str = "default",
     ):
         """Saves a verified prompt and completion pair into bounded memory and SQLite."""
         if not self.enabled or not response_content:
@@ -258,6 +300,7 @@ class SemanticCache:
 
         with self._lock:
             self.prompts.append(prompt)
+            self.context_hashes.append(context_hash)
             self.responses.append(response_content)
             self.models.append(model_used)
             self.tokens_saved.append(tokens_saved)
@@ -271,6 +314,7 @@ class SemanticCache:
             if len(self.prompts) > self.max_cache_entries:
                 overflow = len(self.prompts) - self.max_cache_entries
                 self.prompts = self.prompts[overflow:]
+                self.context_hashes = self.context_hashes[overflow:]
                 self.responses = self.responses[overflow:]
                 self.models = self.models[overflow:]
                 self.tokens_saved = self.tokens_saved[overflow:]
@@ -281,11 +325,12 @@ class SemanticCache:
                     conn.execute(
                         """
                         INSERT INTO semantic_cache
-                        (prompt, embedding, response_content, model_used, tokens_saved, created_at)
-                        VALUES (?, ?, ?, ?, ?, ?)
+                        (prompt, context_hash, embedding, response_content, model_used, tokens_saved, created_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?)
                         """,
                         (
                             prompt,
+                            context_hash,
                             vec_bytes,
                             response_content,
                             model_used,
@@ -395,12 +440,12 @@ class SemanticCache:
             except Exception as exc:
                 logger.warning("Failed to persist episodic failure pattern to SQLite: %s", exc)
 
-    def _increment_hit(self, prompt: str):
+    def _increment_hit(self, prompt: str, context_hash: str = "default"):
         try:
             with self._connect() as conn:
                 conn.execute(
-                    "UPDATE semantic_cache SET hit_count = hit_count + 1 WHERE prompt = ?",
-                    (prompt,),
+                    "UPDATE semantic_cache SET hit_count = hit_count + 1 WHERE prompt = ? AND context_hash = ?",
+                    (prompt, context_hash),
                 )
                 conn.commit()
         except Exception as exc:

@@ -24,6 +24,8 @@ HUMANEVAL_PATH = Path("data/humaneval_baseline.jsonl")
 POLYGLOT_PATH = Path("data/polyglot_benchmark.jsonl")
 MODEL_DIR = Path("models")
 MODEL_SAVE_PATH = MODEL_DIR / "router.joblib"
+HELDOUT_IDS_PATH = MODEL_DIR / "humaneval_heldout_ids.json"
+
 
 def load_dataset() -> pd.DataFrame:
     """Loads and merges HumanEval Python data with multi-language polyglot data."""
@@ -36,6 +38,7 @@ def load_dataset() -> pd.DataFrame:
                 if line.strip():
                     item = json.loads(line)
                     records.append({
+                        "task_id": item.get("task_id", ""),
                         "prompt": item["prompt"],
                         "language": "python",
                         "category": "algorithm",
@@ -47,7 +50,9 @@ def load_dataset() -> pd.DataFrame:
         with open(POLYGLOT_PATH, "r", encoding="utf-8") as f:
             for line in f:
                 if line.strip():
-                    records.append(json.loads(line))
+                    row = json.loads(line)
+                    row.setdefault("task_id", "")
+                    records.append(row)
     
     if not records:
         raise FileNotFoundError("No benchmark data found in data/ directory!")
@@ -151,10 +156,20 @@ def train_router():
     print("\nDetailed Report:")
     print(classification_report(y_test, y_pred, target_names=["Fail (Cloud)", "Pass (Local)"]))
 
-    # Save Trained Pipeline to disk
+    # Save Trained Pipeline and held-out HumanEval IDs (to prevent train/test leakage)
     MODEL_DIR.mkdir(parents=True, exist_ok=True)
     joblib.dump(pipeline, MODEL_SAVE_PATH)
+
+    test_df = df.loc[X_test.index]
+    heldout_ids = sorted(
+        tid for tid in test_df["task_id"].tolist() if isinstance(tid, str) and tid.startswith("HumanEval/")
+    )
+    HELDOUT_IDS_PATH.write_text(
+        json.dumps({"heldout_task_ids": heldout_ids, "count": len(heldout_ids)}, indent=2) + "\n",
+        encoding="utf-8",
+    )
     print(f"\n✅ Hybrid Polyglot Model successfully exported to: {MODEL_SAVE_PATH}")
+    print(f"✅ Held-out HumanEval task IDs ({len(heldout_ids)}) saved to: {HELDOUT_IDS_PATH}")
 
 
 if __name__ == "__main__":
