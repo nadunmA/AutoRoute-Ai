@@ -135,6 +135,13 @@ def check_balanced_delimiters(code: str, language: str = "") -> Optional[str]:
                 i += 1
             continue
 
+        # Ignore lone apostrophes/quotes in JS/TS/JSX text nodes (e.g. <p>Don't stop</p>)
+        if char in ('"', "'") and lang in ("javascript", "typescript", "react"):
+            end = code.find("\n", i + 1)
+            if code.find(char, i + 1, n if end == -1 else end) == -1:
+                i += 1
+                continue
+
         if char in ('"', "'", "`"):
             in_string = True
             string_char = char

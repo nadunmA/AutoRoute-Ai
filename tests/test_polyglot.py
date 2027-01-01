@@ -25,6 +25,14 @@ export function Greeting({ name }) {
 }
 """,
     ),
+    "jsx_apostrophe": (
+        "javascript",
+        """
+export function Banner() {
+    return (<p>Don't stop</p>);
+}
+""",
+    ),
     "typescript": """
 interface User {
     id: number;

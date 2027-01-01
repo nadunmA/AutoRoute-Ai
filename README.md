@@ -226,14 +226,15 @@ Evaluated across 120 curated real-world IDE prompts spanning **boilerplate, unit
 
 ### 3. HumanEval Benchmark (Leak-Free Held-Out Split & Baseline)
 
-Evaluated strictly on the **32 unseen held-out HumanEval tasks** excluded from `models/router.joblib` training (`python benchmarks/runner.py --split heldout`, calibrated `threshold = 0.65` on Apple Silicon M2 with `qwen2.5-coder:1.5b`):
+Evaluated strictly on the **32 unseen held-out HumanEval tasks** excluded from `models/router.joblib` training (`python benchmarks/runner.py --split heldout`, calibrated `threshold = 0.65` on Apple Silicon M2 with `qwen2.5-coder:1.5b`, Semantic Cache = `0` hits, Adaptive Brain Online Learning + Canary Bandit active across `Gen-3 → Gen-16`):
 
-| Routing Strategy (`n = 32` Unseen Held-Out) | Local Routed ($0 Cost) | Cloud Routed | Local Pass@1 Accuracy | Wasted Local Failures | Overall Pass@1 |
-| :------------------------------------------ | :--------------------: | :----------: | :-------------------: | :-------------------: | :------------: |
-| **Local Baseline (Same 32 Tasks)**          |    32 / 32 (100.0%)    |      0       |   23 / 32 (71.9%)     |  9 failed local runs  |     71.9%      |
-| **AutoRoute AI (`threshold=0.65`)**         |  **13 / 32 (40.6%)**   | **19 (59.4%)** | **12 / 13 (92.3%)** | **Only 1 failed run** |   **81.2%**    |
+| Routing Strategy (`n = 32` Unseen Held-Out) | Local Routed ($0 Cost) | Cloud Routed  | Local Pass@1 Accuracy | Overall Pass@1 |
+| :------------------------------------------ | :--------------------: | :-----------: | :-------------------: | :------------: |
+| **Local Baseline (Same 32 Tasks)**          |    32 / 32 (100.0%)    |       0       |   23 / 32 (71.9%)     |     71.9%      |
+| **AutoRoute AI (`threshold=0.65`)**         |  **13 / 32 (40.6%)**   | **19 (59.4%)** | **12 / 13 (92.3%)**  |   **81.2%**    |
 
-- **+20.4% Jump in Unseen Local Execution Reliability** (`71.9% → 92.3%`) with **88.9% fewer wasted local failures** (`9 → 1`) and **zero train/test leakage**.
+- **+20.4 Percentage Points Jump in Unseen Local Execution Reliability** (`71.9% → 92.3%`) with **zero train/test leakage**.
+- **Sample-Size & Isolation Note:** `n = 32` (13 local routes) is a small held-out sample; run the gateway with `ENABLE_ONLINE_LEARNING=false ENABLE_SEMANTIC_CACHE=false ENABLE_SHADOW_AUDIT=false` if benchmarking static `models/router.joblib` in isolation without Canary Bandit exploration.
 
 <details>
 <summary><b>Historical Full-Set Run (164 Tasks @ v0.2.0 Threshold 0.50 — includes ~80% training split)</b></summary>
@@ -286,6 +287,8 @@ Evaluated **zero-shot** (no MBPP retraining) on 50 unseen sanitized Google MBPP 
 
 - **Streaming Mode (`stream=True`) Bypasses Post-AST Retry:** To preserve instant Time-to-First-Token (TTFT) in IDEs, streaming requests are routed upfront by the Adaptive Brain rather than buffered for post-generation AST retries (AST validation-gated escalation runs on `stream=False`).
 - **Heavy Multi-Step Agent Tool Loops:** Small 1.5B local models are unreliable on complex JSON tool-calling schemas; payloads containing `tools` or `tool_choice` are automatically pre-routed straight to Cloud.
+- **Structural Validation Scope (TS / JSX / Non-Python):** Full AST parsing runs for Python (`ast`), and `node --check` runs for plain JavaScript. TypeScript, JSX/TSX, Go, Rust, Java, and C++ currently use structural delimiter/comment/string balance checks (`{}`, `()`, `[]`) rather than a full compiler parser—so syntax errors with balanced brackets (e.g., `const x: = ;;;`) or plain prose can pass, JS regex literals containing unmatched brackets (e.g., `/[(]/`) can trigger false positives, and lines with two unquoted apostrophes in JSX prose are not handled.
+- **Embedding Input Truncation:** `all-MiniLM-L6-v2` truncates long inputs beyond its token window (~256 wordpieces), so very long prompts sharing an identical prefix could collide in the semantic cache.
 - **Execution Sandbox Scope:** Multi-language validation (`JS/TS`, `Go`, `Java`, `Rust`, `C++`, `SQL`) performs fast syntax/structural validation, while isolated unit-test _execution_ sandboxing currently targets Python workloads.
 - **Escalation Latency Overhead:** On non-streaming requests where local AST validation fails and escalates, total latency equals `Local Latency + Validation (<1ms) + Cloud Latency`.
 
