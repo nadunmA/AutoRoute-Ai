@@ -106,11 +106,17 @@ def run_diagnostics() -> int:
             "[green]✔ CONFIGURED[/green]",
             f"{settings.CLOUD_BASE_URL} | Model: [bold]{settings.CLOUD_MODEL}[/bold] (Key: {masked})",
         )
-    else:
+    elif settings.ENABLE_MOCK_CLOUD:
         table.add_row(
             "Cloud Fallback API",
             "[yellow]⚠ MOCK MODE[/yellow]",
-            f"OPENAI_API_KEY not set — Cloud escalations will use $0 simulated fallback",
+            "ENABLE_MOCK_CLOUD=true — Cloud escalations will use $0 simulated fallback",
+        )
+    else:
+        table.add_row(
+            "Cloud Fallback API",
+            "[yellow]⚠ KEY MISSING[/yellow]",
+            "OPENAI_API_KEY not set — Cloud calls will return HTTP 401 unless set in .env (or ENABLE_MOCK_CLOUD=true)",
         )
 
     # 4. ML Router Model

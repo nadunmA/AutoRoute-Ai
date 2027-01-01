@@ -44,6 +44,7 @@ class YamlConfigSettingsSource(PydanticBaseSettingsSource):
             "CLOUD_BASE_URL": cloud.get("base_url"),
             "CLOUD_MODEL": cloud.get("model"),
             "CLOUD_TIMEOUT_SECONDS": cloud.get("timeout_seconds"),
+            "ENABLE_MOCK_CLOUD": cloud.get("enable_mock_fallback"),
             "ROUTING_STRATEGY": routing.get("strategy"),
             "ROUTER_PROBABILITY_THRESHOLD": routing.get("probability_threshold"),
             "ENABLE_SHADOW_AUDIT": routing.get("enable_shadow_audit"),
@@ -75,10 +76,11 @@ class Settings(BaseSettings):
     OPENAI_API_KEY: str = ""
     CLOUD_MODEL: str = "gpt-4o-mini"
     CLOUD_TIMEOUT_SECONDS: float = 30.0
+    ENABLE_MOCK_CLOUD: bool = False
 
     # Routing Strategy
     ROUTING_STRATEGY: Literal["always_cloud", "always_local", "random", "heuristic", "adaptive"] = "adaptive"
-    ROUTER_PROBABILITY_THRESHOLD: float = 0.50
+    ROUTER_PROBABILITY_THRESHOLD: float = 0.65
 
     # Code Validation & Sandboxing
     SANDBOX_TIMEOUT_SECONDS: float = 3.0

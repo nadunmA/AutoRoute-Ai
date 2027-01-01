@@ -15,11 +15,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
     && rm -rf /var/lib/apt/lists/*
 
-# Copy packaging specifications
-COPY pyproject.toml README.md ./
-
-# Copy source code, serialized ML models, and CLI
-COPY pyproject.toml README.md ./
+# Copy packaging specifications, config, serialized ML models, and CLI
+COPY pyproject.toml README.md autoroute.yaml ./
 COPY models/ ./models/
 COPY cli/ ./cli/
 

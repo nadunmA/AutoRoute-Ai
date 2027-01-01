@@ -6,14 +6,20 @@
 
 > **Quality-Constrained, Cost-Aware Adaptive Hybrid LLM Routing Gateway with Deterministic Validation-Gated Escalation & Continual Online Learning**
 
-[![CI Pipeline](https://github.com/nadunmA/AutoRoute-Ai/actions/workflows/ci.yml/badge.svg)](https://github.com/nadunmA/AutoRoute-Ai/actions/workflows/ci.yml)
-[![Snyk Code](https://img.shields.io/badge/Snyk%20Code-0%20issues-brightgreen?logo=snyk)](https://github.com/nadunmA/AutoRoute-Ai)
-[![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
-[![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
-[![Scikit-Learn](https://img.shields.io/badge/Scikit--Learn-F7931E?logo=scikitlearn&logoColor=white)](https://scikit-learn.org/)
-[![Ollama](https://img.shields.io/badge/Local_SLM-Qwen2.5--Coder--1.5B-000000)](https://ollama.com/)
-[![Docker](https://img.shields.io/badge/Docker-805MB_Slim-2496ED?logo=docker&logoColor=white)](Dockerfile)
-[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+<p align="center">
+  <a href="https://github.com/nadunmA/AutoRoute-Ai/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/nadunmA/AutoRoute-Ai/ci.yml?branch=main&style=for-the-badge&logo=githubactions&logoColor=white&label=CI&labelColor=161b22" alt="CI Pipeline" /></a>
+  <a href="https://github.com/nadunmA/AutoRoute-Ai/releases"><img src="https://img.shields.io/github/v/release/nadunmA/AutoRoute-Ai?style=for-the-badge&logo=github&logoColor=white&label=Release&labelColor=161b22&color=2ea043" alt="Latest Release" /></a>
+  <a href="https://github.com/nadunmA/AutoRoute-Ai"><img src="https://img.shields.io/badge/Snyk%20Code-0%20issues-2ea043?style=for-the-badge&logo=snyk&logoColor=white&labelColor=161b22" alt="Snyk Code" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-388bfd?style=for-the-badge&labelColor=161b22" alt="License: MIT" /></a>
+</p>
+
+<p align="center">
+  <a href="https://www.python.org/"><img src="https://img.shields.io/badge/Python-3.12%2B-3776AB?style=for-the-badge&logo=python&logoColor=white&labelColor=161b22" alt="Python 3.12+" /></a>
+  <a href="https://fastapi.tiangolo.com/"><img src="https://img.shields.io/badge/FastAPI-009688?style=for-the-badge&logo=fastapi&logoColor=white" alt="FastAPI" /></a>
+  <a href="https://scikit-learn.org/"><img src="https://img.shields.io/badge/Scikit--Learn-F7931E?style=for-the-badge&logo=scikitlearn&logoColor=white" alt="Scikit-Learn" /></a>
+  <a href="https://ollama.com/"><img src="https://img.shields.io/badge/Ollama-Qwen2.5--1.5B-6e40c9?style=for-the-badge&logo=ollama&logoColor=white&labelColor=161b22" alt="Ollama Qwen2.5-1.5B" /></a>
+  <a href="Dockerfile"><img src="https://img.shields.io/badge/Docker-805MB_Slim-2496ED?style=for-the-badge&logo=docker&logoColor=white&labelColor=161b22" alt="Docker 805MB Slim" /></a>
+</p>
 
 **AutoRoute AI** is an OpenAI-compatible local-to-cloud API gateway built to cut LLM coding costs without sacrificing code quality. Instead of sending every prompt to expensive frontier APIs, AutoRoute AI combines a **vector semantic cache**, a **3-layer adaptive ML router**, and a **<1 ms deterministic syntax/AST validation gate** to offload routine coding tasks to a local Small Language Model (SLM) on consumer hardware (Apple Silicon via Ollama) at **$0 API cost**—while transparently escalating complex or invalid outputs to any OpenAI-compatible Cloud Frontier provider (OpenAI, Groq, DeepSeek, OpenRouter, or Gemini).
 
@@ -39,7 +45,7 @@ ollama pull qwen2.5-coder:1.5b
 autoroute doctor
 ```
 
-> Configure models, thresholds, and providers in `autoroute.yaml`. Add `OPENAI_API_KEY=sk-...` to `.env` for live cloud escalation (or run without a key using the built-in `$0` simulated cloud fallback).
+> Configure models, thresholds, and providers in `autoroute.yaml`. Add `OPENAI_API_KEY=sk-...` to `.env` for live cloud escalation (or set `ENABLE_MOCK_CLOUD=true` in `.env` for explicit offline mock testing).
 
 ```dotenv
 # Example .env — OpenRouter (or swap CLOUD_BASE_URL for OpenAI / Groq / DeepSeek)
@@ -77,7 +83,7 @@ base_url = "http://localhost:8000/v1"
 <details>
 <summary><b>IDE Integration Examples (VS Code Continue & Cline)</b></summary>
 
-**VS Code Continue** (`~/.continue/config.yaml`) — *Chat/Edit mode enables true `$0` Local + Cloud hybrid routing:*
+**VS Code Continue** (`~/.continue/config.yaml`) — _Chat/Edit mode enables true `$0` Local + Cloud hybrid routing:_
 
 ```yaml
 name: AutoRoute AI
@@ -91,11 +97,11 @@ models:
     apiKey: sk-autoroute # Dummy value; gateway reads your real key from .env
 ```
 
-**VS Code Cline** *(Settings → API Configuration):*
+**VS Code Cline** _(Settings → API Configuration):_
 
 - **API Provider:** `OpenAI Compatible`
 - **Base URL:** `http://localhost:8000/v1`
-- **API Key:** `sk-autoroute` *(dummy value)*
+- **API Key:** `sk-autoroute` _(dummy value)_
 - **Model ID:** `autoroute-default`
 
 > Cline attaches `tools` to agent requests; AutoRoute AI uses native `tool_calls` SSE passthrough to route tool payloads directly to Cloud without breaking agent JSON schemas.
@@ -109,11 +115,11 @@ autoroute top   # Full-screen live TUI dashboard (VRAM + sparklines + ROI)
 autoroute chat  # Interactive terminal chat client connected to the gateway
 ```
 
-| Key | Action in `autoroute top` |
-| :-: | :--- |
-| **`f`** | Cycle request filter: `ALL → LOCAL → CACHE → CLOUD → RESCUED` |
+|   Key   | Action in `autoroute top`                                                         |
+| :-----: | :-------------------------------------------------------------------------------- |
+| **`f`** | Cycle request filter: `ALL → LOCAL → CACHE → CLOUD → RESCUED`                     |
 | **`l`** | Toggle between **Unicode Latency Sparklines** and **Polyglot Language Breakdown** |
-| **`q`** | Quit dashboard |
+| **`q`** | Quit dashboard                                                                    |
 
 > The header displays live **Gateway Online/Offline status**, **Ollama VRAM usage** (`/api/ps`), and **Projected `@100k/mo` ROI savings**.
 
@@ -121,16 +127,16 @@ autoroute chat  # Interactive terminal chat client connected to the gateway
 
 ## 🖥️ CLI Commands at a Glance
 
-| Command | Purpose |
-| :--- | :--- |
-| `ollama serve` | Start local Ollama runtime (if not already running in the background) |
-| `autoroute doctor` | Verify Ollama connectivity, local model, `.env` API key, and port `8000` |
-| `autoroute serve` | Start the OpenAI-compatible FastAPI gateway (`http://localhost:8000/v1`) |
-| `uvicorn autoroute.api.app:app --reload --port 8000` | Run the gateway in dev mode with live hot-reload |
-| `autoroute top` | Open the live full-screen TUI dashboard (`[f]` filter, `[l]` sparklines/langs, `[q]` quit) |
-| `autoroute chat` | Launch the interactive terminal chat client connected to the gateway |
-| `docker compose up -d` | Start the slim 805 MB CPU-PyTorch gateway container via Docker |
-| `pytest -v tests/` | Run the full unit, polyglot, adaptive brain & shadow audit test suite |
+| Command                                              | Purpose                                                                                    |
+| :--------------------------------------------------- | :----------------------------------------------------------------------------------------- |
+| `ollama serve`                                       | Start local Ollama runtime (if not already running in the background)                      |
+| `autoroute doctor`                                   | Verify Ollama connectivity, local model, `.env` API key, and port `8000`                   |
+| `autoroute serve`                                    | Start the OpenAI-compatible FastAPI gateway (`http://localhost:8000/v1`)                   |
+| `uvicorn autoroute.api.app:app --reload --port 8000` | Run the gateway in dev mode with live hot-reload                                           |
+| `autoroute top`                                      | Open the live full-screen TUI dashboard (`[f]` filter, `[l]` sparklines/langs, `[q]` quit) |
+| `autoroute chat`                                     | Launch the interactive terminal chat client connected to the gateway                       |
+| `docker compose up -d`                               | Start the slim 805 MB CPU-PyTorch gateway container via Docker                             |
+| `pytest -v tests/`                                   | Run the full unit, polyglot, adaptive brain & shadow audit test suite                      |
 
 ---
 
@@ -181,17 +187,17 @@ Client / IDE / Agent (/v1/chat/completions — stream=True or False)
 
 ## 🛠️ Technology Stack
 
-| Layer                       | Technologies                                                                                                                            |
-| :-------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------- |
-| **Backend & API**           | Python 3.12+, FastAPI, Pydantic v2, Uvicorn, HTTPX, OpenAI SSE Streaming                                                                |
-| **Configuration**           | Unified `autoroute.yaml` + `.env` / ENV precedence (`pydantic-settings`, PyYAML)                                                        |
-| **Local Edge SLM**          | Ollama (`qwen2.5-coder:1.5b` Q4_K_M, Apple Silicon Metal), `asyncio.Semaphore` concurrency pooling (`LOCAL_MAX_CONCURRENT`)             |
-| **Cloud Frontier**          | Model-agnostic OpenAI-compatible client (OpenAI, Groq, DeepSeek, OpenRouter, Gemini) with native `tool_calls` & `usage` SSE passthrough |
-| **ML & Adaptive Brain**     | Scikit-learn (`ColumnTransformer`, `TfidfVectorizer`, `LogisticRegression`, `HashingVectorizer`, `SGDClassifier.partial_fit()`), Async Shadow Auditing, Joblib |
-| **Semantic Cache & Memory** | `SentenceTransformer("all-MiniLM-L6-v2")`, LRU Embedding Cache, SQLite WAL Mode                                                         |
-| **Validation & Sandbox**    | Python `ast`, Node.js `--check`, Delimiter Balance Checker, Isolated Subprocess/Docker Sandbox                                          |
+| Layer                       | Technologies                                                                                                                                                        |
+| :-------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Backend & API**           | Python 3.12+, FastAPI, Pydantic v2, Uvicorn, HTTPX, OpenAI SSE Streaming                                                                                            |
+| **Configuration**           | Unified `autoroute.yaml` + `.env` / ENV precedence (`pydantic-settings`, PyYAML)                                                                                    |
+| **Local Edge SLM**          | Ollama (`qwen2.5-coder:1.5b` Q4_K_M, Apple Silicon Metal), `asyncio.Semaphore` concurrency pooling (`LOCAL_MAX_CONCURRENT`)                                         |
+| **Cloud Frontier**          | Model-agnostic OpenAI-compatible client (OpenAI, Groq, DeepSeek, OpenRouter, Gemini) with native `tool_calls` & `usage` SSE passthrough                             |
+| **ML & Adaptive Brain**     | Scikit-learn (`ColumnTransformer`, `TfidfVectorizer`, `LogisticRegression`, `HashingVectorizer`, `SGDClassifier.partial_fit()`), Async Shadow Auditing, Joblib      |
+| **Semantic Cache & Memory** | `SentenceTransformer("all-MiniLM-L6-v2")`, LRU Embedding Cache, SQLite WAL Mode                                                                                     |
+| **Validation & Sandbox**    | Python `ast`, Node.js `--check`, Delimiter Balance Checker, Isolated Subprocess/Docker Sandbox                                                                      |
 | **CLI & Observability**     | Rich Full-Screen TUI (`autoroute top`: `[f]`/`[l]` controls, latency sparklines, Ollama VRAM monitor), `autoroute doctor`, Async JSONL Logs (`shadow_audits.jsonl`) |
-| **Infra & Testing**         | Docker (805 MB CPU-PyTorch slim image), Docker Compose, Pytest, GitHub Actions CI                                                       |
+| **Infra & Testing**         | Docker (805 MB CPU-PyTorch slim image), Docker Compose, Pytest, GitHub Actions CI                                                                                   |
 
 ---
 
@@ -218,9 +224,20 @@ Evaluated across 120 curated real-world IDE prompts spanning **boilerplate, unit
 | **3-Layer Adaptive Brain Decision**         |  **`1.93 ms`**   | Episodic failure check + offline/online probability blending                   |
 | **Semantic Cache Hit (End-to-End)**         |  **`~150 ms`**   | `$0` API cost, 0 local LLM generation                                          |
 
-### 3. HumanEval Benchmark (164 Tasks)
+### 3. HumanEval Benchmark (Leak-Free Held-Out Split & Baseline)
 
-Evaluated across the complete 164-problem OpenAI HumanEval dataset on Apple Silicon M2 (`qwen2.5-coder:1.5b`):
+Evaluated strictly on the **32 unseen held-out HumanEval tasks** excluded from `models/router.joblib` training (`python benchmarks/runner.py --split heldout`, calibrated `threshold = 0.65` on Apple Silicon M2 with `qwen2.5-coder:1.5b`, Semantic Cache = `0` hits, Adaptive Brain Online Learning + Canary Bandit active across `Gen-3 → Gen-16`):
+
+| Routing Strategy (`n = 32` Unseen Held-Out) | Local Routed ($0 Cost) | Cloud Routed  | Local Pass@1 Accuracy | Overall Pass@1 |
+| :------------------------------------------ | :--------------------: | :-----------: | :-------------------: | :------------: |
+| **Local Baseline (Same 32 Tasks)**          |    32 / 32 (100.0%)    |       0       |   23 / 32 (71.9%)     |     71.9%      |
+| **AutoRoute AI (`threshold=0.65`)**         |  **13 / 32 (40.6%)**   | **19 (59.4%)** | **12 / 13 (92.3%)**  |   **81.2%**    |
+
+- **+20.4 Percentage Points Jump in Unseen Local Execution Reliability** (`71.9% → 92.3%`) with **zero train/test leakage**.
+- **Sample-Size & Isolation Note:** `n = 32` (13 local routes) is a small held-out sample; run the gateway with `ENABLE_ONLINE_LEARNING=false ENABLE_SEMANTIC_CACHE=false ENABLE_SHADOW_AUDIT=false` if benchmarking static `models/router.joblib` in isolation without Canary Bandit exploration.
+
+<details>
+<summary><b>Historical Full-Set Run (164 Tasks @ v0.2.0 Threshold 0.50 — includes ~80% training split)</b></summary>
 
 | Routing Strategy                    | Local Routed ($0 Cost) | Direct Cloud Escalation | Local Pass@1 Accuracy |     Wasted Local Failures     |
 | :---------------------------------- | :--------------------: | :---------------------: | :-------------------: | :---------------------------: |
@@ -232,7 +249,7 @@ Evaluated across the complete 164-problem OpenAI HumanEval dataset on Apple Sili
   <img src="assets/routing_distribution.png" width="49%" alt="HumanEval Routing Distribution" />
 </p>
 
-- **+16.5% Jump in Local Execution Reliability** (`68.3% → 84.8%`) and **67.3% reduction in wasted local compute**.
+</details>
 
 ### 4. Polyglot Adaptive Router (276 Tasks, 8 Languages)
 
@@ -270,6 +287,8 @@ Evaluated **zero-shot** (no MBPP retraining) on 50 unseen sanitized Google MBPP 
 
 - **Streaming Mode (`stream=True`) Bypasses Post-AST Retry:** To preserve instant Time-to-First-Token (TTFT) in IDEs, streaming requests are routed upfront by the Adaptive Brain rather than buffered for post-generation AST retries (AST validation-gated escalation runs on `stream=False`).
 - **Heavy Multi-Step Agent Tool Loops:** Small 1.5B local models are unreliable on complex JSON tool-calling schemas; payloads containing `tools` or `tool_choice` are automatically pre-routed straight to Cloud.
+- **Structural Validation Scope (TS / JSX / Non-Python):** Full AST parsing runs for Python (`ast`), and `node --check` runs for plain JavaScript. TypeScript, JSX/TSX, Go, Rust, Java, and C++ currently use structural delimiter/comment/string balance checks (`{}`, `()`, `[]`) rather than a full compiler parser—so syntax errors with balanced brackets (e.g., `const x: = ;;;`) or plain prose can pass, JS regex literals containing unmatched brackets (e.g., `/[(]/`) can trigger false positives, and lines with two unquoted apostrophes in JSX prose are not handled.
+- **Embedding Input Truncation:** `all-MiniLM-L6-v2` truncates long inputs beyond its token window (~256 wordpieces), so very long prompts sharing an identical prefix could collide in the semantic cache.
 - **Execution Sandbox Scope:** Multi-language validation (`JS/TS`, `Go`, `Java`, `Rust`, `C++`, `SQL`) performs fast syntax/structural validation, while isolated unit-test _execution_ sandboxing currently targets Python workloads.
 - **Escalation Latency Overhead:** On non-streaming requests where local AST validation fails and escalates, total latency equals `Local Latency + Validation (<1ms) + Cloud Latency`.
 
@@ -368,6 +387,6 @@ python src/autoroute/router/train.py
 
 ## 👤 Author
 
-**Nadun Algoda** — Full-Stack & AI Systems Engineer
+**Nadun Algoda** - Full-Stack Developer
 
-[Portfolio](https://nadunalgoda.com) · [GitHub](https://github.com/nadunmA) · [LinkedIn](https://www.linkedin.com/in/nadunal21/)
+[Portfolio](https://nadunalgoda.com) · [GitHub](https://github.com/nadunmA) · [LinkedIn](https://www.linkedin.com/in/nadun-algoda)
